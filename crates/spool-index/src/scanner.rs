@@ -1,13 +1,16 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use spool_core::{SpoolError, SpoolResult, VideoAvailability, VideoRecord};
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tracing::{debug, warn};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use crate::db::{now_secs, LibraryDb};
+use crate::db::{now_secs, ExistingFileMeta, LibraryDb};
 use crate::probe::probe_file;
 
 /// Supported video file extensions (lowercase, without leading dot).
@@ -68,9 +71,23 @@ pub fn title_from_filename(file_name: &str) -> String {
     }
 }
 
-/// Incrementally scan a single media root.
+struct ScanWorkItem {
+    abs_path: PathBuf,
+    rel_path: String,
+    file_name: String,
+    file_size: u64,
+    mtime_secs: i64,
+    existing: Option<ExistingFileMeta>,
+}
+
+const UPSERT_BATCH_SIZE: usize = 100;
+
+/// Incrementally scan a single media root using a 2-stage parallel pipeline:
 ///
-/// - Skips files whose `(mtime_secs, file_size)` match the existing DB row.
+/// - Stage 1: loads existing file metadata once in memory, walks the root,
+///   skips unchanged files immediately, and queues only new/changed files.
+/// - Stage 2: probes queued files concurrently with a bounded semaphore and
+///   flushes results to SQLite in batched transactions.
 /// - Marks missing files `VideoAvailability::Missing` **only** when `root.online == true`.
 /// - Never deletes video rows on drive disconnect.
 pub async fn scan_root(db: &LibraryDb, root_id: &str) -> SpoolResult<ScanReport> {
@@ -94,6 +111,11 @@ pub async fn scan_root(db: &LibraryDb, root_id: &str) -> SpoolResult<ScanReport>
     let root_path = Path::new(&root.path);
     let mut seen_rel_paths = HashSet::new();
     let now = now_secs();
+
+    // Stage 1: Load existing metadata once and perform a single WalkDir pass.
+    let mut existing_map = db.list_root_file_meta(&root.id)?;
+    let mut to_restore_ids: Vec<String> = Vec::new();
+    let mut work_items: Vec<ScanWorkItem> = Vec::new();
 
     let walker = WalkDir::new(root_path)
         .follow_links(false)
@@ -153,10 +175,10 @@ pub async fn scan_root(db: &LibraryDb, root_id: &str) -> SpoolResult<ScanReport>
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
 
-        if let Some(existing) = db.get_video_by_root_and_rel(&root.id, &rel_path)? {
+        if let Some(existing) = existing_map.remove(&rel_path) {
             if existing.file_size == file_size && existing.mtime_secs == mtime_secs {
                 if existing.availability != VideoAvailability::Available {
-                    db.set_video_availability(&existing.id, VideoAvailability::Available)?;
+                    to_restore_ids.push(existing.id);
                     report.updated += 1;
                 } else {
                     report.skipped += 1;
@@ -164,67 +186,127 @@ pub async fn scan_root(db: &LibraryDb, root_id: &str) -> SpoolResult<ScanReport>
                 continue;
             }
 
-            // File changed on disk: re-probe and update while preserving user state.
-            let probe = probe_file(abs_path).await;
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            let folder = parent_folder(&rel_path);
-            let record = VideoRecord {
-                id: existing.id,
-                root_id: root.id.clone(),
+            work_items.push(ScanWorkItem {
+                abs_path: abs_path.to_path_buf(),
                 rel_path,
-                folder,
-                title: title_from_filename(&file_name),
-                file_name,
+                file_name: entry.file_name().to_string_lossy().into_owned(),
                 file_size,
                 mtime_secs,
-                duration_ms: probe.duration_ms,
-                width: probe.width,
-                height: probe.height,
-                container: probe.container,
-                video_codec: probe.video_codec,
-                audio_codec: probe.audio_codec,
-                needs_remux: probe.needs_remux,
-                thumb_ready: false,
-                favorite: existing.favorite,
-                resume_ms: existing.resume_ms,
-                last_played_at: existing.last_played_at,
-                availability: VideoAvailability::Available,
-                added_at: existing.added_at,
-                updated_at: now,
-            };
-            db.upsert_video(&record)?;
-            report.updated += 1;
+                existing: Some(existing),
+            });
         } else {
-            // New video file.
-            let probe = probe_file(abs_path).await;
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            let folder = parent_folder(&rel_path);
-            let record = VideoRecord {
-                id: video_id_for(&root.id, &rel_path),
-                root_id: root.id.clone(),
+            work_items.push(ScanWorkItem {
+                abs_path: abs_path.to_path_buf(),
                 rel_path,
-                folder,
-                title: title_from_filename(&file_name),
-                file_name,
+                file_name: entry.file_name().to_string_lossy().into_owned(),
                 file_size,
                 mtime_secs,
-                duration_ms: probe.duration_ms,
-                width: probe.width,
-                height: probe.height,
-                container: probe.container,
-                video_codec: probe.video_codec,
-                audio_codec: probe.audio_codec,
-                needs_remux: probe.needs_remux,
-                thumb_ready: false,
-                favorite: false,
-                resume_ms: 0,
-                last_played_at: None,
-                availability: VideoAvailability::Available,
-                added_at: now,
-                updated_at: now,
-            };
-            db.upsert_video(&record)?;
-            report.added += 1;
+                existing: None,
+            });
+        }
+    }
+
+    if !to_restore_ids.is_empty() {
+        db.set_videos_available_batch(&to_restore_ids)?;
+    }
+
+    // Stage 2: Probe new/changed files concurrently and flush in batched transactions.
+    if !work_items.is_empty() {
+        let max_concurrency = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(4, 12))
+            .unwrap_or(8);
+        let semaphore = Arc::new(Semaphore::new(max_concurrency));
+        let mut join_set = JoinSet::new();
+
+        for item in work_items {
+            let sem = Arc::clone(&semaphore);
+            let root_id = root.id.clone();
+            join_set.spawn(async move {
+                let _permit = sem.acquire_owned().await.ok();
+                let probe = probe_file(&item.abs_path).await;
+                let folder = parent_folder(&item.rel_path);
+                let title = title_from_filename(&item.file_name);
+                let is_update = item.existing.is_some();
+
+                let record = match item.existing {
+                    Some(existing) => VideoRecord {
+                        id: existing.id,
+                        root_id,
+                        rel_path: item.rel_path,
+                        folder,
+                        title,
+                        file_name: item.file_name,
+                        file_size: item.file_size,
+                        mtime_secs: item.mtime_secs,
+                        duration_ms: probe.duration_ms,
+                        width: probe.width,
+                        height: probe.height,
+                        container: probe.container,
+                        video_codec: probe.video_codec,
+                        audio_codec: probe.audio_codec,
+                        needs_remux: probe.needs_remux,
+                        thumb_ready: false,
+                        favorite: existing.favorite,
+                        resume_ms: existing.resume_ms,
+                        last_played_at: existing.last_played_at,
+                        availability: VideoAvailability::Available,
+                        added_at: existing.added_at,
+                        updated_at: now,
+                    },
+                    None => VideoRecord {
+                        id: video_id_for(&root_id, &item.rel_path),
+                        root_id,
+                        rel_path: item.rel_path,
+                        folder,
+                        title,
+                        file_name: item.file_name,
+                        file_size: item.file_size,
+                        mtime_secs: item.mtime_secs,
+                        duration_ms: probe.duration_ms,
+                        width: probe.width,
+                        height: probe.height,
+                        container: probe.container,
+                        video_codec: probe.video_codec,
+                        audio_codec: probe.audio_codec,
+                        needs_remux: probe.needs_remux,
+                        thumb_ready: false,
+                        favorite: false,
+                        resume_ms: 0,
+                        last_played_at: None,
+                        availability: VideoAvailability::Available,
+                        added_at: now,
+                        updated_at: now,
+                    },
+                };
+
+                (record, is_update)
+            });
+        }
+
+        let mut batch: Vec<VideoRecord> = Vec::with_capacity(UPSERT_BATCH_SIZE);
+        while let Some(res) = join_set.join_next().await {
+            match res {
+                Ok((record, is_update)) => {
+                    if is_update {
+                        report.updated += 1;
+                    } else {
+                        report.added += 1;
+                    }
+                    batch.push(record);
+                    if batch.len() >= UPSERT_BATCH_SIZE {
+                        db.upsert_videos_batch(&batch)?;
+                        batch.clear();
+                    }
+                }
+                Err(err) => {
+                    warn!(root_id = %root.id, error = %err, "probe task failed during scan");
+                    report.errors += 1;
+                }
+            }
+        }
+
+        if !batch.is_empty() {
+            db.upsert_videos_batch(&batch)?;
         }
     }
 

@@ -27,7 +27,10 @@ impl ThumbGenerator {
     }
 
     pub fn with_default_concurrency(thumbs_dir: PathBuf) -> Self {
-        Self::new(thumbs_dir, DEFAULT_THUMB_CONCURRENCY)
+        let concurrency = std::thread::available_parallelism()
+            .map(|n| (n.get() / 4).clamp(2, 4))
+            .unwrap_or(4);
+        Self::new(thumbs_dir, concurrency)
     }
 
     pub fn thumbs_dir(&self) -> &Path {

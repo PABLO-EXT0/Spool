@@ -5,7 +5,7 @@ set -euo pipefail
 GRADLE_VERSION="8.9"
 GRADLE_ZIP="${RUNNER_TEMP}/gradle-${GRADLE_VERSION}-bin.zip"
 # Official Gradle 8.9 binary distribution SHA-256
-GRADLE_SHA256="d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15ce24b"
+GRADLE_SHA256="d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab"
 
 curl -sSfL -o "$GRADLE_ZIP" "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
 echo "${GRADLE_SHA256}  ${GRADLE_ZIP}" | sha256sum -c -

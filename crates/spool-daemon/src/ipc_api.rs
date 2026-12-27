@@ -104,6 +104,69 @@ pub async fn serve_unix_ipc(
     }
 }
 
+/// Bind a loopback TCP listener on Windows and record the assigned ephemeral port
+/// in `ipc_path` so local IPC clients can discover it.
+#[cfg(windows)]
+pub fn bind_windows_ipc(ipc_path: &Path) -> std::io::Result<tokio::net::TcpListener> {
+    if let Some(parent) = ipc_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    std_listener.set_nonblocking(true)?;
+    let port = std_listener.local_addr()?.port();
+    std::fs::write(ipc_path, port.to_string())?;
+    tokio::net::TcpListener::from_std(std_listener)
+}
+
+/// Serve the local IPC router over a loopback TCP listener on Windows until
+/// `shutdown_rx` changes, removing the port file on shutdown.
+#[cfg(windows)]
+pub async fn serve_windows_ipc(
+    listener: tokio::net::TcpListener,
+    ipc_path: std::path::PathBuf,
+    app: Router,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    let builder = Arc::new(AutoBuilder::new(TokioExecutor::new()));
+
+    loop {
+        tokio::select! {
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+            accepted = listener.accept() => {
+                let (stream, _) = match accepted {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        warn!(error = %err, "IPC accept error");
+                        continue;
+                    }
+                };
+
+                let app = app.clone();
+                let builder = Arc::clone(&builder);
+
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = TowerToHyperService::new(app);
+                    if let Err(err) = builder.serve_connection_with_upgrades(io, service).await {
+                        debug!(error = %err, "IPC connection closed with error");
+                    }
+                });
+            }
+        }
+    }
+
+    if ipc_path.exists() {
+        let _ = std::fs::remove_file(&ipc_path);
+    }
+}
+
 fn error_response(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     (
         status,

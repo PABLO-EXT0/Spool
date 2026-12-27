@@ -74,6 +74,11 @@ impl DaemonHandle {
             let _ = std::fs::remove_file(&self.ipc_path);
         }
 
+        #[cfg(windows)]
+        if self.ipc_path.exists() {
+            let _ = std::fs::remove_file(&self.ipc_path);
+        }
+
         info!("spoold shutdown complete");
     }
 }
@@ -207,6 +212,21 @@ pub async fn start_daemon(config: DaemonConfig, logs: LogBuffer) -> SpoolResult<
         let rx = shutdown_rx.clone();
         let ipc_path = config.paths.ipc_path.clone();
         tasks.push(tokio::spawn(ipc_api::serve_unix_ipc(
+            ipc_listener,
+            ipc_path,
+            ipc_router,
+            rx,
+        )));
+    }
+
+    // 2. Local control IPC server (loopback TCP with ephemeral port file on Windows)
+    #[cfg(windows)]
+    {
+        let ipc_listener = ipc_api::bind_windows_ipc(&config.paths.ipc_path)?;
+        let ipc_router = ipc_api::router(state.clone());
+        let rx = shutdown_rx.clone();
+        let ipc_path = config.paths.ipc_path.clone();
+        tasks.push(tokio::spawn(ipc_api::serve_windows_ipc(
             ipc_listener,
             ipc_path,
             ipc_router,

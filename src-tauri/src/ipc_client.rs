@@ -12,6 +12,7 @@ use spool_core::types::{
     SetDirectWifiRequest,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::time::timeout;
 
@@ -20,9 +21,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const DAEMON_START_POLL_ATTEMPTS: usize = 25;
 const DAEMON_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
+#[cfg(not(windows))]
+const SPOOLD_BIN_NAME: &str = "spoold";
+#[cfg(windows)]
+const SPOOLD_BIN_NAME: &str = "spoold.exe";
 
 /// Minimal HTTP/1.1 client communicating strictly with `spoold` over the local
-/// Unix domain socket. The Tauri shell never opens SQLite, media files, or TLS certs.
+/// IPC endpoint (Unix domain socket on Unix, loopback TCP port file on Windows).
+/// The Tauri shell never opens SQLite, media files, or TLS certs.
 #[derive(Debug, Clone)]
 pub struct IpcClient {
     ipc_path: PathBuf,
@@ -36,11 +42,43 @@ impl IpcClient {
         }
     }
 
+    #[cfg(unix)]
     pub async fn is_reachable(&self) -> bool {
         matches!(
             timeout(CONNECT_TIMEOUT, UnixStream::connect(&self.ipc_path)).await,
             Ok(Ok(_))
         )
+    }
+
+    #[cfg(windows)]
+    pub async fn is_reachable(&self) -> bool {
+        let Some(port) = self.read_ipc_port().ok() else {
+            return false;
+        };
+        matches!(
+            timeout(
+                CONNECT_TIMEOUT,
+                tokio::net::TcpStream::connect(("127.0.0.1", port))
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    }
+
+    #[cfg(windows)]
+    fn read_ipc_port(&self) -> Result<u16, String> {
+        let raw = std::fs::read_to_string(&self.ipc_path).map_err(|e| {
+            format!(
+                "cannot read spoold IPC port file {}: {e}",
+                self.ipc_path.display()
+            )
+        })?;
+        raw.trim().parse::<u16>().map_err(|e| {
+            format!(
+                "invalid spoold IPC port in {}: {e}",
+                self.ipc_path.display()
+            )
+        })
     }
 
     /// Ensures `spoold` is listening on the local IPC socket. If not reachable,
@@ -158,6 +196,7 @@ impl IpcClient {
         }
         request.push_str("\r\n");
 
+        #[cfg(unix)]
         let mut stream = timeout(CONNECT_TIMEOUT, UnixStream::connect(&self.ipc_path))
             .await
             .map_err(|_| {
@@ -172,6 +211,28 @@ impl IpcClient {
                     self.ipc_path.display()
                 )
             })?;
+
+        #[cfg(windows)]
+        let mut stream = {
+            let port = self.read_ipc_port()?;
+            timeout(
+                CONNECT_TIMEOUT,
+                tokio::net::TcpStream::connect(("127.0.0.1", port)),
+            )
+            .await
+            .map_err(|_| {
+                format!(
+                    "timed out connecting to spoold at 127.0.0.1:{port} ({})",
+                    self.ipc_path.display()
+                )
+            })?
+            .map_err(|e| {
+                format!(
+                    "cannot connect to spoold at 127.0.0.1:{port} ({}): {e}",
+                    self.ipc_path.display()
+                )
+            })?
+        };
 
         let raw_response = timeout(REQUEST_TIMEOUT, async {
             stream
@@ -236,15 +297,25 @@ impl IpcClient {
 fn locate_spoold() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sibling = dir.join("spoold");
+            let sibling = dir.join(SPOOLD_BIN_NAME);
             if sibling.is_file() {
                 return sibling;
             }
         }
     }
-    PathBuf::from("spoold")
+
+    #[cfg(target_os = "linux")]
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        let bundled = PathBuf::from(appdir).join("usr/bin").join(SPOOLD_BIN_NAME);
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+
+    PathBuf::from(SPOOLD_BIN_NAME)
 }
 
+#[cfg(unix)]
 fn spawn_detached(bin: &PathBuf) -> Result<(), String> {
     // Prefer `setsid` on Unix so spoold runs in its own session and survives
     // closing the desktop shell window or its controlling process group.
@@ -260,6 +331,22 @@ fn spawn_detached(bin: &PathBuf) -> Result<(), String> {
     }
 
     let child = Command::new(bin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to launch spoold ({}): {e}", bin.display()))?;
+    drop(child);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn spawn_detached(bin: &PathBuf) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let child = Command::new(bin)
+        .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

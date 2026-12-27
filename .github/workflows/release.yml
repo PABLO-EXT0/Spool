@@ -109,14 +109,17 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release -p spool-daemon --locked
-          mkdir -p dist-artifacts
+          mkdir -p dist-artifacts src-tauri/bin
           cp target/release/spoold.exe dist-artifacts/spoold.exe
+          cp target/release/spoold.exe src-tauri/bin/spoold-x86_64-pc-windows-msvc.exe
+          trap 'rm -f src-tauri/bin/spoold-x86_64-pc-windows-msvc.exe' EXIT
           npm ci --ignore-scripts --prefix .github/release
-          OVERRIDE_JSON=$(jq -nc --arg v "$RELEASE_VERSION" '{version: $v}')
+          OVERRIDE_JSON=$(jq -nc --arg v "$RELEASE_VERSION" '{version: $v, bundle: {externalBin: ["bin/spoold"]}}')
           npm exec --prefix .github/release --no -- tauri build \
             --bundles nsis \
             --config "$OVERRIDE_JSON" \
             -- --locked
+          rm -f src-tauri/bin/spoold-x86_64-pc-windows-msvc.exe
           SETUP_SRC=$(find target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | head -n 1)
           test -s "$SETUP_SRC"
           cp "$SETUP_SRC" "dist-artifacts/Spool-${RELEASE_VERSION}-windows-x86_64-setup.exe"

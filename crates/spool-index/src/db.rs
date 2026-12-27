@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +13,49 @@ use uuid::Uuid;
 use crate::volume::detect_volume_id;
 
 const SCHEMA_VERSION: i64 = 2;
+
+const UPSERT_VIDEO_SQL: &str = "INSERT INTO videos (
+    id, root_id, rel_path, folder, title, file_name,
+    file_size, mtime_secs, duration_ms, width, height,
+    container, video_codec, audio_codec, needs_remux,
+    thumb_ready, favorite, resume_ms, last_played_at,
+    availability, added_at, updated_at
+ ) VALUES (
+    ?1, ?2, ?3, ?4, ?5, ?6,
+    ?7, ?8, ?9, ?10, ?11,
+    ?12, ?13, ?14, ?15,
+    ?16, ?17, ?18, ?19,
+    ?20, ?21, ?22
+ )
+ ON CONFLICT(root_id, rel_path) DO UPDATE SET
+    folder = excluded.folder,
+    title = excluded.title,
+    file_name = excluded.file_name,
+    file_size = excluded.file_size,
+    mtime_secs = excluded.mtime_secs,
+    duration_ms = excluded.duration_ms,
+    width = excluded.width,
+    height = excluded.height,
+    container = excluded.container,
+    video_codec = excluded.video_codec,
+    audio_codec = excluded.audio_codec,
+    needs_remux = excluded.needs_remux,
+    thumb_ready = excluded.thumb_ready,
+    availability = excluded.availability,
+    updated_at = excluded.updated_at";
+
+/// Lightweight metadata snapshot loaded once per root during incremental scans.
+#[derive(Debug, Clone)]
+pub struct ExistingFileMeta {
+    pub id: String,
+    pub file_size: u64,
+    pub mtime_secs: i64,
+    pub availability: VideoAvailability,
+    pub favorite: bool,
+    pub resume_ms: u64,
+    pub last_played_at: Option<i64>,
+    pub added_at: i64,
+}
 
 /// Thread-safe SQLite WAL database storing media roots, indexed videos, and settings.
 #[derive(Clone)]
@@ -263,40 +306,59 @@ impl LibraryDb {
         Ok((video, root, canonical_file))
     }
 
+    /// Load lightweight metadata for every video currently indexed under `root_id`
+    /// in a single SQL query, keyed by `rel_path`.
+    pub fn list_root_file_meta(
+        &self,
+        root_id: &str,
+    ) -> SpoolResult<HashMap<String, ExistingFileMeta>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, id, file_size, mtime_secs, availability,
+                        favorite, resume_ms, last_played_at, added_at
+                 FROM videos
+                 WHERE root_id = ?1",
+            )
+            .map_err(db_err)?;
+
+        let rows = stmt
+            .query_map(params![root_id], |row| {
+                let rel_path: String = row.get(0)?;
+                let file_size: i64 = row.get(2)?;
+                let availability_str: String = row.get(4)?;
+                let favorite: i64 = row.get(5)?;
+                let resume_ms: i64 = row.get(6)?;
+                Ok((
+                    rel_path,
+                    ExistingFileMeta {
+                        id: row.get(1)?,
+                        file_size: file_size.max(0) as u64,
+                        mtime_secs: row.get(3)?,
+                        availability: str_to_availability(&availability_str),
+                        favorite: favorite != 0,
+                        resume_ms: resume_ms.max(0) as u64,
+                        last_played_at: row.get(7)?,
+                        added_at: row.get(8)?,
+                    },
+                ))
+            })
+            .map_err(db_err)?;
+
+        let mut map = HashMap::new();
+        for row in rows {
+            let (rel_path, meta) = row.map_err(db_err)?;
+            map.insert(rel_path, meta);
+        }
+        Ok(map)
+    }
+
     /// Insert or update a video record while preserving user state
     /// (`favorite`, `resume_ms`, `last_played_at`, `added_at`).
     pub fn upsert_video(&self, v: &VideoRecord) -> SpoolResult<()> {
         let conn = self.lock()?;
         conn.execute(
-            "INSERT INTO videos (
-                id, root_id, rel_path, folder, title, file_name,
-                file_size, mtime_secs, duration_ms, width, height,
-                container, video_codec, audio_codec, needs_remux,
-                thumb_ready, favorite, resume_ms, last_played_at,
-                availability, added_at, updated_at
-             ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6,
-                ?7, ?8, ?9, ?10, ?11,
-                ?12, ?13, ?14, ?15,
-                ?16, ?17, ?18, ?19,
-                ?20, ?21, ?22
-             )
-             ON CONFLICT(root_id, rel_path) DO UPDATE SET
-                folder = excluded.folder,
-                title = excluded.title,
-                file_name = excluded.file_name,
-                file_size = excluded.file_size,
-                mtime_secs = excluded.mtime_secs,
-                duration_ms = excluded.duration_ms,
-                width = excluded.width,
-                height = excluded.height,
-                container = excluded.container,
-                video_codec = excluded.video_codec,
-                audio_codec = excluded.audio_codec,
-                needs_remux = excluded.needs_remux,
-                thumb_ready = excluded.thumb_ready,
-                availability = excluded.availability,
-                updated_at = excluded.updated_at",
+            UPSERT_VIDEO_SQL,
             params![
                 v.id,
                 v.root_id,
@@ -326,6 +388,62 @@ impl LibraryDb {
         Ok(())
     }
 
+    /// Insert or update a batch of video records inside a single `BEGIN IMMEDIATE` transaction,
+    /// rolling back if any statement fails.
+    pub fn upsert_videos_batch(&self, records: &[VideoRecord]) -> SpoolResult<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
+
+        let result = (|| -> SpoolResult<()> {
+            let mut stmt = conn.prepare(UPSERT_VIDEO_SQL).map_err(db_err)?;
+            for v in records {
+                stmt.execute(params![
+                    v.id,
+                    v.root_id,
+                    v.rel_path,
+                    v.folder,
+                    v.title,
+                    v.file_name,
+                    v.file_size as i64,
+                    v.mtime_secs,
+                    v.duration_ms.map(|d| d as i64),
+                    v.width.map(|w| w as i64),
+                    v.height.map(|h| h as i64),
+                    v.container,
+                    v.video_codec,
+                    v.audio_codec,
+                    v.needs_remux as i64,
+                    v.thumb_ready as i64,
+                    v.favorite as i64,
+                    v.resume_ms as i64,
+                    v.last_played_at,
+                    availability_to_str(&v.availability),
+                    v.added_at,
+                    v.updated_at,
+                ])
+                .map_err(db_err)?;
+            }
+            Ok(())
+        })();
+
+        match result {
+            Ok(()) => {
+                if let Err(err) = conn.execute_batch("COMMIT") {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    return Err(db_err(err));
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
+
     /// Flip a video's availability back to `available` (e.g. when an unchanged file is seen again).
     pub fn set_video_availability(
         &self,
@@ -339,6 +457,40 @@ impl LibraryDb {
         )
         .map_err(db_err)?;
         Ok(())
+    }
+
+    /// Flip multiple videos' availability back to `available` inside a single SQLite transaction.
+    pub fn set_videos_available_batch(&self, ids: &[String]) -> SpoolResult<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        let now = now_secs();
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
+
+        let result = (|| -> SpoolResult<()> {
+            let mut stmt = conn
+                .prepare("UPDATE videos SET availability = 'available', updated_at = ?1 WHERE id = ?2")
+                .map_err(db_err)?;
+            for id in ids {
+                stmt.execute(params![now, id]).map_err(db_err)?;
+            }
+            Ok(())
+        })();
+
+        match result {
+            Ok(()) => {
+                if let Err(err) = conn.execute_batch("COMMIT") {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    return Err(db_err(err));
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
     }
 
     /// Mark videos under `root_id` that were NOT observed during a scan as `Missing`.

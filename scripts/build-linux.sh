@@ -19,13 +19,24 @@ cargo build --release -p spool-daemon --locked
 cp target/release/spoold "$OUT_DIR/spoold"
 chmod +x "$OUT_DIR/spoold"
 
+TARGET_TRIPLE=$(rustc -vV | awk '/^host:/ {print $2}')
+SIDECAR_DIR="$ROOT/src-tauri/bin"
+SIDECAR_PATH="$SIDECAR_DIR/spoold-${TARGET_TRIPLE}"
+mkdir -p "$SIDECAR_DIR"
+cleanup_sidecar() {
+  rm -f "$SIDECAR_DIR"/spoold-*
+}
+trap cleanup_sidecar EXIT
+cp target/release/spoold "$SIDECAR_PATH"
+chmod +x "$SIDECAR_PATH"
+
 echo "Building Tauri Linux bundles (AppImage and .deb) for version ${VERSION}..."
 if [ ! -d "$SIGNER_DIR/node_modules" ]; then
   npm ci --ignore-scripts --prefix "$SIGNER_DIR"
 fi
 
-# Override version cleanly for the bundle build without mutating tracked files.
-OVERRIDE_JSON=$(jq -nc --arg v "$VERSION" '{version: $v}')
+# Override version and sidecar externalBin cleanly for the bundle build without mutating tracked files.
+OVERRIDE_JSON=$(jq -nc --arg v "$VERSION" '{version: $v, bundle: {externalBin: ["bin/spoold"]}}')
 npm exec --prefix "$SIGNER_DIR" --no -- tauri build \
   --bundles appimage,deb \
   --config "$OVERRIDE_JSON" \
