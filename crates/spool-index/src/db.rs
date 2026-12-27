@@ -470,7 +470,9 @@ impl LibraryDb {
 
         let result = (|| -> SpoolResult<()> {
             let mut stmt = conn
-                .prepare("UPDATE videos SET availability = 'available', updated_at = ?1 WHERE id = ?2")
+                .prepare(
+                    "UPDATE videos SET availability = 'available', updated_at = ?1 WHERE id = ?2",
+                )
                 .map_err(db_err)?;
             for id in ids {
                 stmt.execute(params![now, id]).map_err(db_err)?;
