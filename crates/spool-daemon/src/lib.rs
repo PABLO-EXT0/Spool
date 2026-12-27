@@ -1,3 +1,4 @@
+pub mod archive_api;
 pub mod https_api;
 pub mod ipc_api;
 pub mod state;
@@ -46,6 +47,10 @@ impl DaemonHandle {
         if let Some(mut mdns) = self.mdns.take() {
             mdns.shutdown();
             self.state.mdns_active.store(false, Ordering::Relaxed);
+        }
+
+        if self.state.direct_wifi_active.swap(false, Ordering::Relaxed) {
+            let _ = spool_net::disable_direct_wifi();
         }
 
         // Stop the filesystem watcher before joining tasks.
@@ -169,6 +174,7 @@ pub async fn start_daemon(config: DaemonConfig, logs: LogBuffer) -> SpoolResult<
         thumbs: ThumbGenerator::with_default_concurrency(config.paths.thumbs_dir.clone()),
         watcher: Arc::new(Mutex::new(watcher)),
         mdns_active,
+        direct_wifi_active: Arc::new(AtomicBool::new(false)),
         scanning: Arc::new(AtomicBool::new(false)),
         scan_lock: Arc::new(AsyncMutex::new(())),
         thumb_notify: Arc::new(Notify::new()),

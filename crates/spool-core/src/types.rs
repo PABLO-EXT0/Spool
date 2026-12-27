@@ -252,3 +252,41 @@ pub struct ApiErrorBody {
     pub error: String,
     pub code: String,
 }
+
+// --- Phone-to-PC Verified Archive DTOs ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveFileFingerprint {
+    pub file_name: String,
+    pub file_size: u64,
+    pub sha256_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveCheckRequest {
+    pub root_id: String,
+    pub files: Vec<ArchiveFileFingerprint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveCheckResult {
+    pub file_name: String,
+    pub sha256_hex: String,
+    pub already_archived: bool,
+    pub existing_video_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveCheckResponse {
+    pub results: Vec<ArchiveCheckResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveUploadResponse {
+    pub verified: bool,
+    pub bytes_written: u64,
+    pub sha256_hex: String,
+    pub root_id: String,
+    pub dest_rel_path: String,
+    pub video_id: String,
+}

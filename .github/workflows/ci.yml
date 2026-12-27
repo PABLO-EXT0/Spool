@@ -1,0 +1,154 @@
+name: Spool CI
+
+# Builds and tests only. Nothing here publishes, signs, or uses any secret.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spool-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-linux:
+    name: Desktop Linux (checks, tests, AppImage & deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: .github/scripts/linux-packages.sh
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Check UI JavaScript syntax
+        run: node --check ui/app.js
+
+      - name: Build spoold and Tauri Linux bundles
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --prefix .github/release
+          scripts/build-linux.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spool-linux-ci
+          path: dist-artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-windows:
+    name: Desktop Windows (spoold.exe & NSIS setup)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Build spoold.exe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p spool-daemon --locked
+          mkdir -p dist-artifacts
+          cp target/release/spoold.exe dist-artifacts/spoold.exe
+
+      - name: Build Tauri Windows NSIS installer (unsigned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(jq -er .version src-tauri/tauri.conf.json)
+          npm ci --ignore-scripts --prefix .github/release
+          npm exec --prefix .github/release --no -- tauri build --bundles nsis -- --locked
+          SETUP_SRC=$(find target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | head -n 1)
+          test -s "$SETUP_SRC"
+          cp "$SETUP_SRC" "dist-artifacts/Spool-${VERSION}-windows-x86_64-setup.exe"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spool-windows-ci
+          path: dist-artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android (link tests, debug and release APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Gradle 8.9 and Android SDK parts
+        run: .github/scripts/android-tools.sh
+
+      - name: Test android-link
+        run: gradle --no-daemon -p android-link test
+
+      - name: Build debug and release APKs
+        run: gradle --no-daemon -p android :app:assembleDebug :app:assembleRelease
+
+      - name: Verify release APK classes
+        run: .github/scripts/check-apk.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spool-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  release-scripts:
+    name: Release scripts self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Install release signer dependencies and test scripts
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --prefix .github/release
+          bash .github/scripts/test-release-scripts.sh

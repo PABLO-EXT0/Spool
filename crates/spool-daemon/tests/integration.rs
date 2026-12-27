@@ -11,9 +11,11 @@ use hyper_util::rt::TokioIo;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
+use sha2::{Digest, Sha256};
 use spool_core::{
-    AddRootRequest, DaemonStatus, DirectWifiStatus, LibrarySyncResponse, LogsResponse, MediaRoot,
-    PairClaimRequest, PairClaimResponse, PairingSessionInfo, RevokeDeviceRequest,
+    AddRootRequest, ArchiveCheckRequest, ArchiveCheckResponse, ArchiveFileFingerprint,
+    ArchiveUploadResponse, DaemonStatus, DirectWifiStatus, LibrarySyncResponse, LogsResponse,
+    MediaRoot, PairClaimRequest, PairClaimResponse, PairingSessionInfo, RevokeDeviceRequest,
     ServerInfoResponse, SetDirectWifiRequest, SpoolPaths, UpdateVideoStateRequest,
     VideoAvailability, VideoRecord,
 };
@@ -149,6 +151,53 @@ async fn https_request(
         .collect()
         .await
         .expect("read https body")
+        .to_bytes();
+    (status, headers, bytes)
+}
+
+async fn https_raw_request(
+    addr: SocketAddr,
+    method: Method,
+    path_and_query: &str,
+    bearer: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    body_bytes: Bytes,
+) -> (StatusCode, hyper::HeaderMap, Bytes) {
+    let tcp = TcpStream::connect(addr).await.expect("connect https");
+    let server_name = ServerName::try_from("localhost").expect("server name");
+    let tls = tls_connector()
+        .connect(server_name, tcp)
+        .await
+        .expect("tls handshake");
+    let io = TokioIo::new(tls);
+    let (mut sender, conn) = http1::handshake(io).await.expect("http1 handshake");
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path_and_query)
+        .header(header::HOST, "localhost");
+
+    if let Some(tok) = bearer {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    for (k, v) in extra_headers {
+        builder = builder.header(*k, *v);
+    }
+
+    let req = builder
+        .body(Full::new(body_bytes))
+        .expect("build raw request");
+    let resp = sender.send_request(req).await.expect("send raw request");
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .expect("read raw body")
         .to_bytes();
     (status, headers, bytes)
 }
@@ -467,10 +516,16 @@ async fn daemon_end_to_end_lifecycle() {
         Some(Bytes::from(serde_json::to_vec(&with_consent).unwrap())),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let wifi: DirectWifiStatus = serde_json::from_slice(&body).expect("parse DirectWifiStatus");
-    assert!(!wifi.active);
-    assert!(wifi.reason.contains("Phase 4"));
+    // In headless/test environments without AP hardware or privileges, enable_direct_wifi
+    // returns either Ok(DirectWifiStatus) or a handled error response; verify it does not
+    // return the old Phase 4 stub message.
+    if status == StatusCode::OK {
+        let wifi: DirectWifiStatus = serde_json::from_slice(&body).expect("parse DirectWifiStatus");
+        assert!(!wifi.reason.is_empty());
+        assert!(!wifi.reason.contains("Phase 4"));
+    } else {
+        assert!(!body.is_empty());
+    }
 
     let (status, body) = ipc_request(&ipc_path, Method::GET, "/ipc/logs", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -543,4 +598,225 @@ async fn daemon_end_to_end_lifecycle() {
         !ipc_path.exists(),
         "IPC socket should be removed on shutdown"
     );
+}
+
+#[tokio::test]
+async fn archive_endpoints_verify_sha256_and_safety() {
+    let tmp = TempDir::new("archive");
+    let data_dir = tmp.path().join("data");
+    let cache_dir = tmp.path().join("cache");
+    let ipc_path = tmp.path().join("run").join("spoold.sock");
+    let media_dir = tmp.path().join("archive_root");
+    std::fs::create_dir_all(&media_dir).expect("create media dir");
+
+    let fixture_path = tmp.path().join("phone_clip.mp4");
+    create_fixture_video(&fixture_path).await;
+    let clip_bytes = std::fs::read(&fixture_path).expect("read fixture video");
+    let clip_sha256 = hex::encode(Sha256::digest(&clip_bytes));
+    let clip_len_str = clip_bytes.len().to_string();
+
+    let paths = SpoolPaths::from_dirs(data_dir, cache_dir, ipc_path.clone());
+    let config = DaemonConfig {
+        paths,
+        https_port: 0,
+        bind_ips: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        enable_mdns: false,
+    };
+    let handle = start_daemon(config, LogBuffer::new())
+        .await
+        .expect("start daemon");
+    let https_addr = handle.bound_addrs[0];
+
+    // Register root & pair device
+    let add_req = AddRootRequest {
+        path: media_dir.to_string_lossy().into_owned(),
+        label: Some("Archive Root".to_string()),
+    };
+    let (status, body) = ipc_request(
+        &ipc_path,
+        Method::POST,
+        "/ipc/roots",
+        Some(Bytes::from(serde_json::to_vec(&add_req).unwrap())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let root: MediaRoot = serde_json::from_slice(&body).expect("parse MediaRoot");
+
+    let (status, body) = ipc_request(&ipc_path, Method::POST, "/ipc/pair/start", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let session: PairingSessionInfo =
+        serde_json::from_slice(&body).expect("parse PairingSessionInfo");
+    let claim_req = PairClaimRequest {
+        one_time_token: session.one_time_token,
+        sas_code: session.sas_code,
+        device_name: "Archive Phone".to_string(),
+        device_public_key_b64: "archive-pubkey".to_string(),
+    };
+    let (status, _, body) = https_request(
+        https_addr,
+        Method::POST,
+        "/v1/pair/claim",
+        None,
+        None,
+        Some(Bytes::from(serde_json::to_vec(&claim_req).unwrap())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let claim_resp: PairClaimResponse =
+        serde_json::from_slice(&body).expect("parse PairClaimResponse");
+    let token = claim_resp.bearer_token.as_str();
+
+    // 1. Check before upload -> already_archived == false
+    let check_req = ArchiveCheckRequest {
+        root_id: root.id.clone(),
+        files: vec![ArchiveFileFingerprint {
+            file_name: "trip.mp4".to_string(),
+            file_size: clip_bytes.len() as u64,
+            sha256_hex: clip_sha256.to_ascii_uppercase(),
+        }],
+    };
+    let (status, _, body) = https_request(
+        https_addr,
+        Method::POST,
+        "/v1/archive/check",
+        Some(token),
+        None,
+        Some(Bytes::from(serde_json::to_vec(&check_req).unwrap())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let check_before: ArchiveCheckResponse =
+        serde_json::from_slice(&body).expect("parse ArchiveCheckResponse");
+    assert_eq!(check_before.results.len(), 1);
+    assert!(!check_before.results[0].already_archived);
+
+    // 2. Verified upload succeeds
+    let (status, _, body) = https_raw_request(
+        https_addr,
+        Method::POST,
+        "/v1/archive/upload",
+        Some(token),
+        &[
+            ("X-Spool-Root-Id", &root.id),
+            ("X-Spool-Rel-Path", "DCIM/trip.mp4"),
+            ("X-Spool-Expected-Bytes", &clip_len_str),
+            ("X-Spool-Expected-Sha256", &clip_sha256.to_ascii_uppercase()),
+        ],
+        Bytes::from(clip_bytes.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upload_1: ArchiveUploadResponse =
+        serde_json::from_slice(&body).expect("parse ArchiveUploadResponse");
+    assert!(upload_1.verified);
+    assert_eq!(upload_1.bytes_written, clip_bytes.len() as u64);
+    assert_eq!(upload_1.sha256_hex, clip_sha256);
+    assert_eq!(upload_1.dest_rel_path, "DCIM/trip.mp4");
+    assert_eq!(
+        std::fs::read(media_dir.join("DCIM/trip.mp4")).expect("read archived file"),
+        clip_bytes
+    );
+
+    // /v1/archive/check now reports already_archived = true (case-insensitive)
+    let (status, _, body) = https_request(
+        https_addr,
+        Method::POST,
+        "/v1/archive/check",
+        Some(token),
+        None,
+        Some(Bytes::from(serde_json::to_vec(&check_req).unwrap())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let check_after: ArchiveCheckResponse =
+        serde_json::from_slice(&body).expect("parse ArchiveCheckResponse");
+    assert!(check_after.results[0].already_archived);
+    assert_eq!(
+        check_after.results[0].existing_video_id.as_deref(),
+        Some(upload_1.video_id.as_str())
+    );
+
+    // 3. Uploading a second file to the same rel_path does NOT clobber the first
+    let mut second_bytes = clip_bytes.clone();
+    second_bytes.extend_from_slice(b"second-copy");
+    let second_sha256 = hex::encode(Sha256::digest(&second_bytes));
+    let second_len_str = second_bytes.len().to_string();
+    let (status, _, body) = https_raw_request(
+        https_addr,
+        Method::POST,
+        "/v1/archive/upload",
+        Some(token),
+        &[
+            ("X-Spool-Root-Id", &root.id),
+            ("X-Spool-Rel-Path", "DCIM/trip.mp4"),
+            ("X-Spool-Expected-Bytes", &second_len_str),
+            ("X-Spool-Expected-Sha256", &second_sha256),
+        ],
+        Bytes::from(second_bytes.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upload_2: ArchiveUploadResponse =
+        serde_json::from_slice(&body).expect("parse second ArchiveUploadResponse");
+    assert_eq!(upload_2.dest_rel_path, "DCIM/trip_1.mp4");
+    assert_eq!(
+        std::fs::read(media_dir.join("DCIM/trip.mp4")).expect("original preserved"),
+        clip_bytes
+    );
+    assert_eq!(
+        std::fs::read(media_dir.join("DCIM/trip_1.mp4")).expect("second saved"),
+        second_bytes
+    );
+
+    // 4. Mismatched SHA-256 fails (409) and leaves NO leftover .part or target file
+    let bad_sha256 = "0".repeat(64);
+    let (status, _, _) = https_raw_request(
+        https_addr,
+        Method::POST,
+        "/v1/archive/upload",
+        Some(token),
+        &[
+            ("X-Spool-Root-Id", &root.id),
+            ("X-Spool-Rel-Path", "DCIM/corrupt.mp4"),
+            ("X-Spool-Expected-Bytes", &clip_len_str),
+            ("X-Spool-Expected-Sha256", &bad_sha256),
+        ],
+        Bytes::from(clip_bytes.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!media_dir.join("DCIM/corrupt.mp4").exists());
+    let staging_dir = media_dir.join(".spool-staging");
+    if staging_dir.exists() {
+        let leftovers: Vec<_> = std::fs::read_dir(&staging_dir)
+            .expect("read staging dir")
+            .filter_map(|e| e.ok())
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staging dir must have no leftover .part files, found {leftovers:?}"
+        );
+    }
+
+    // 5. Path traversal (../../evil.mp4) rejected (400/403)
+    let (status, _, _) = https_raw_request(
+        https_addr,
+        Method::POST,
+        "/v1/archive/upload",
+        Some(token),
+        &[
+            ("X-Spool-Root-Id", &root.id),
+            ("X-Spool-Rel-Path", "../../evil.mp4"),
+            ("X-Spool-Expected-Bytes", &clip_len_str),
+            ("X-Spool-Expected-Sha256", &clip_sha256),
+        ],
+        Bytes::from(clip_bytes),
+    )
+    .await;
+    assert!(
+        status == StatusCode::BAD_REQUEST || status == StatusCode::FORBIDDEN,
+        "expected 400 or 403 for path traversal, got {status}"
+    );
+
+    handle.shutdown().await;
 }

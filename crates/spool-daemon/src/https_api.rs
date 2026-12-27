@@ -25,6 +25,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::archive_api;
 use crate::state::DaemonState;
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +53,8 @@ pub fn router(state: DaemonState) -> Router {
             "/v1/videos/{id}/state",
             patch(update_video_state).post(update_video_state),
         )
+        .route("/v1/archive/check", post(archive_api::check_archive))
+        .route("/v1/archive/upload", post(archive_api::upload_archive))
         .with_state(state)
 }
 
@@ -104,7 +107,11 @@ pub async fn serve_tls_listener(
     }
 }
 
-fn error_response(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+pub(crate) fn error_response(
+    status: StatusCode,
+    code: &str,
+    message: impl Into<String>,
+) -> Response {
     let body = ApiErrorBody {
         error: message.into(),
         code: code.to_string(),
@@ -112,7 +119,7 @@ fn error_response(status: StatusCode, code: &str, message: impl Into<String>) ->
     (status, Json(body)).into_response()
 }
 
-fn spool_error_response(err: SpoolError) -> Response {
+pub(crate) fn spool_error_response(err: SpoolError) -> Response {
     match err {
         SpoolError::InvalidPath(msg) => {
             error_response(StatusCode::BAD_REQUEST, "invalid_path", msg)
@@ -160,7 +167,10 @@ fn spool_error_response(err: SpoolError) -> Response {
     }
 }
 
-fn authenticate(state: &DaemonState, headers: &HeaderMap) -> Result<PairedDevice, Response> {
+pub(crate) fn authenticate(
+    state: &DaemonState,
+    headers: &HeaderMap,
+) -> Result<PairedDevice, Response> {
     let raw = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())

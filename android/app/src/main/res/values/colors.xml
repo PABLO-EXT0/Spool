@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="spool_obsidian">#101216</color>
+    <color name="spool_surface">#16191F</color>
+    <color name="spool_gold">#EAB34A</color>
+    <color name="spool_text_primary">#F4F4F6</color>
+</resources>

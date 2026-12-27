@@ -2,7 +2,11 @@ pub mod direct_wifi;
 pub mod ip;
 pub mod mdns;
 
-pub use direct_wifi::probe_direct_wifi;
+pub use direct_wifi::{
+    build_nmcli_create_ap_args, check_direct_wifi_consent, disable_direct_wifi, enable_direct_wifi,
+    generate_direct_wifi_credentials, probe_direct_wifi, DIRECT_WIFI_ADDRESS,
+    DIRECT_WIFI_PROFILE_NAME,
+};
 pub use ip::{
     is_private_lan_ip, local_lan_ipv4s, primary_lan_ip, system_hostname, validate_listen_ip,
 };
@@ -152,6 +156,140 @@ Wiphy phy0
         let status = probe_direct_wifi();
         assert!(!status.active);
         assert!(!status.reason.is_empty());
+    }
+
+    #[test]
+    fn parses_nmcli_active_spool_ap_profile() {
+        let nmcli = "\
+wlp2s0:wifi:connected:spool-direct-ap
+enp3s0:ethernet:connected:Wired connection 1
+";
+        let parsed = direct_wifi::parse_nmcli_dev_status(nmcli);
+        assert_eq!(parsed.wifi_interface.as_deref(), Some("wlp2s0"));
+        assert!(!parsed.wifi_connected_to_ap);
+        assert!(parsed.ap_active);
+        assert!(parsed.ethernet_active);
+    }
+
+    #[test]
+    fn check_direct_wifi_consent_enforces_safety_rules() {
+        use spool_core::types::DirectWifiStatus;
+
+        let base_active_wifi = DirectWifiStatus {
+            supported: true,
+            active: false,
+            wifi_interface: Some("wlp2s0".to_string()),
+            wifi_connected_to_ap: true,
+            ethernet_active: false,
+            ssid: Some("HomeWiFi".to_string()),
+            address: None,
+            reason: "ok".to_string(),
+        };
+
+        // Refuses when Wi-Fi is connected without explicit user consent.
+        let err = check_direct_wifi_consent(&base_active_wifi, false).unwrap_err();
+        assert!(
+            matches!(err, SpoolError::Config(ref msg) if msg.contains("explicit user consent"))
+        );
+
+        // Allows when user explicitly consented.
+        assert!(check_direct_wifi_consent(&base_active_wifi, true).is_ok());
+
+        // Allows without consent when Wi-Fi is not connected to an AP.
+        let idle_wifi = DirectWifiStatus {
+            wifi_connected_to_ap: false,
+            ..base_active_wifi.clone()
+        };
+        assert!(check_direct_wifi_consent(&idle_wifi, false).is_ok());
+
+        // Refuses when adapter is unsupported.
+        let unsupported = DirectWifiStatus {
+            supported: false,
+            ..base_active_wifi.clone()
+        };
+        assert!(matches!(
+            check_direct_wifi_consent(&unsupported, true),
+            Err(SpoolError::Config(_))
+        ));
+
+        // Refuses when no Wi-Fi interface exists.
+        let no_iface = DirectWifiStatus {
+            wifi_interface: None,
+            ..base_active_wifi
+        };
+        assert!(matches!(
+            check_direct_wifi_consent(&no_iface, true),
+            Err(SpoolError::Config(_))
+        ));
+    }
+
+    #[test]
+    fn direct_wifi_credentials_have_expected_format() {
+        let (ssid, psk) = direct_wifi::format_direct_wifi_credentials(&[
+            0x0a, 0xfe, 0, 1, 2, 3, 26, 27, 52, 53, 61, 62, 100, 127, 200, 250, 254, 255,
+        ]);
+        assert_eq!(ssid, "Spool-Direct-0afe");
+        assert_eq!(psk.len(), 16);
+        assert!(psk.chars().all(|c| c.is_ascii_alphanumeric()));
+
+        #[cfg(target_os = "linux")]
+        {
+            let (rand_ssid, rand_psk) = generate_direct_wifi_credentials().unwrap();
+            let hex = rand_ssid
+                .strip_prefix("Spool-Direct-")
+                .expect("SSID must start with Spool-Direct-");
+            assert_eq!(hex.len(), 4);
+            assert!(hex.chars().all(|c| c.is_ascii_hexdigit()));
+            assert_eq!(rand_psk.len(), 16);
+            assert!(rand_psk.chars().all(|c| c.is_ascii_alphanumeric()));
+        }
+    }
+
+    #[test]
+    fn build_nmcli_create_ap_args_preserves_default_route_and_safety() {
+        let cmds = build_nmcli_create_ap_args("wlp2s0", "Spool-Direct-1a2b", "AbCdEfGh12345678");
+        assert_eq!(cmds.len(), 4);
+
+        // 1. Delete stale profile.
+        assert_eq!(
+            cmds[0],
+            vec!["connection", "delete", DIRECT_WIFI_PROFILE_NAME]
+        );
+
+        // 2. Add profile with autoconnect no.
+        let add = &cmds[1];
+        assert!(add.windows(2).any(|w| w == ["ifname", "wlp2s0"]));
+        assert!(add
+            .windows(2)
+            .any(|w| w == ["con-name", DIRECT_WIFI_PROFILE_NAME]));
+        assert!(add.windows(2).any(|w| w == ["autoconnect", "no"]));
+        assert!(add.windows(2).any(|w| w == ["ssid", "Spool-Direct-1a2b"]));
+
+        // 3. Modify profile: AP mode, shared IPv4, never-default yes, WPA-PSK.
+        let modify = &cmds[2];
+        assert!(modify
+            .windows(2)
+            .any(|w| w == ["802-11-wireless.mode", "ap"]));
+        assert!(modify
+            .windows(2)
+            .any(|w| w == ["802-11-wireless.band", "bg"]));
+        assert!(modify.windows(2).any(|w| w == ["ipv4.method", "shared"]));
+        assert!(modify
+            .windows(2)
+            .any(|w| w == ["ipv4.addresses", "10.42.0.1/24"]));
+        assert!(modify
+            .windows(2)
+            .any(|w| w == ["ipv4.never-default", "yes"]));
+        assert!(modify.windows(2).any(|w| w == ["ipv6.method", "ignore"]));
+        assert!(modify
+            .windows(2)
+            .any(|w| w == ["wifi-sec.key-mgmt", "wpa-psk"]));
+        assert!(modify
+            .windows(2)
+            .any(|w| w == ["wifi-sec.psk", "AbCdEfGh12345678"]));
+
+        // 4. Bring profile up.
+        assert_eq!(cmds[3], vec!["connection", "up", DIRECT_WIFI_PROFILE_NAME]);
     }
 
     #[test]

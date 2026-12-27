@@ -1,6 +1,7 @@
 # Build outputs
 /target
 /node_modules
+.github/release/node_modules/
 /dist
 /src-tauri/target
 /src-tauri/gen
@@ -11,6 +12,8 @@ android/build/
 android/app/build/
 android/local.properties
 android/.idea/
+android-link/.gradle/
+android-link/build/
 *.apk
 *.aab
 

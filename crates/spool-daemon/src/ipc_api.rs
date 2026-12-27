@@ -14,7 +14,7 @@ use spool_core::{
     AddRootRequest, ApiErrorBody, LogsResponse, RemoveRootRequest, RescanRootRequest,
     RevokeDeviceRequest, SetAutostartRequest, SetDirectWifiRequest, SpoolError,
 };
-use spool_net::probe_direct_wifi;
+use spool_net::{disable_direct_wifi, enable_direct_wifi};
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
@@ -253,7 +253,10 @@ async fn set_autostart(
     }
 }
 
-async fn set_direct_wifi(Json(req): Json<SetDirectWifiRequest>) -> Response {
+async fn set_direct_wifi(
+    State(state): State<DaemonState>,
+    Json(req): Json<SetDirectWifiRequest>,
+) -> Response {
     if req.enabled && !req.user_consented_wifi_disruption {
         return error_response(
             StatusCode::BAD_REQUEST,
@@ -262,18 +265,21 @@ async fn set_direct_wifi(Json(req): Json<SetDirectWifiRequest>) -> Response {
         );
     }
 
-    let mut status = probe_direct_wifi();
-    status.active = false;
-    if req.enabled {
-        status.reason = format!(
-            "Direct Wi-Fi activation is scheduled for Phase 4. Current probe: {}",
-            status.reason
-        );
+    let result = if req.enabled {
+        enable_direct_wifi(req.user_consented_wifi_disruption)
     } else {
-        status.reason = "Direct Wi-Fi mode is disabled".to_string();
-    }
+        disable_direct_wifi()
+    };
 
-    Json(status).into_response()
+    match result {
+        Ok(status) => {
+            state
+                .direct_wifi_active
+                .store(status.active, std::sync::atomic::Ordering::Relaxed);
+            Json(status).into_response()
+        }
+        Err(err) => spool_error_response(err),
+    }
 }
 
 async fn get_logs(State(state): State<DaemonState>) -> Response {

@@ -162,6 +162,7 @@ pub struct DaemonState {
     pub thumbs: ThumbGenerator,
     pub watcher: Arc<Mutex<Option<LibraryWatcher>>>,
     pub mdns_active: Arc<AtomicBool>,
+    pub direct_wifi_active: Arc<AtomicBool>,
     pub scanning: Arc<AtomicBool>,
     pub scan_lock: Arc<AsyncMutex<()>>,
     pub thumb_notify: Arc<Notify>,

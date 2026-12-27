@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use spool_core::{
-    FolderSummary, LibraryQuery, MediaRoot, SpoolError, SpoolResult, UpdateVideoStateRequest,
-    VideoAvailability, VideoRecord,
+    ArchiveCheckResult, ArchiveFileFingerprint, FolderSummary, LibraryQuery, MediaRoot, SpoolError,
+    SpoolResult, UpdateVideoStateRequest, VideoAvailability, VideoRecord,
 };
 use uuid::Uuid;
 
 use crate::volume::detect_volume_id;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// Thread-safe SQLite WAL database storing media roots, indexed videos, and settings.
 #[derive(Clone)]
@@ -660,6 +660,72 @@ impl LibraryDb {
         .map_err(db_err)?;
         Ok(())
     }
+
+    /// Check whether each file fingerprint's SHA-256 already has a verified archive receipt
+    /// (case-insensitive hex lookup).
+    pub fn check_archive_receipts(
+        &self,
+        files: &[ArchiveFileFingerprint],
+    ) -> SpoolResult<Vec<ArchiveCheckResult>> {
+        let conn = self.lock()?;
+        let mut results = Vec::with_capacity(files.len());
+
+        for file in files {
+            let sha_lower = file.sha256_hex.to_ascii_lowercase();
+            let existing_video_id: Option<String> = conn
+                .query_row(
+                    "SELECT video_id FROM archive_receipts WHERE LOWER(sha256_hex) = ?1",
+                    params![sha_lower],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_err)?;
+
+            results.push(ArchiveCheckResult {
+                file_name: file.file_name.clone(),
+                sha256_hex: sha_lower,
+                already_archived: existing_video_id.is_some(),
+                existing_video_id,
+            });
+        }
+
+        Ok(results)
+    }
+
+    /// Record a SHA-256 verified Phone-to-PC archive receipt.
+    pub fn insert_archive_receipt(
+        &self,
+        sha256_hex: &str,
+        root_id: &str,
+        rel_path: &str,
+        file_size: u64,
+        video_id: &str,
+    ) -> SpoolResult<()> {
+        let conn = self.lock()?;
+        let sha_lower = sha256_hex.to_ascii_lowercase();
+        let archived_at = now_secs();
+        conn.execute(
+            "INSERT INTO archive_receipts (
+                sha256_hex, root_id, rel_path, file_size, video_id, archived_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(sha256_hex) DO UPDATE SET
+                root_id = excluded.root_id,
+                rel_path = excluded.rel_path,
+                file_size = excluded.file_size,
+                video_id = excluded.video_id,
+                archived_at = excluded.archived_at",
+            params![
+                sha_lower,
+                root_id,
+                rel_path,
+                file_size as i64,
+                video_id,
+                archived_at
+            ],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
 }
 
 trait QuerySelectorExt {
@@ -732,6 +798,23 @@ fn migrate(conn: &Connection) -> SpoolResult<()> {
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );",
+        )
+        .map_err(db_err)?;
+
+        conn.pragma_update(None, "user_version", 1)
+            .map_err(db_err)?;
+    }
+
+    if version < 2 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archive_receipts (
+                sha256_hex TEXT PRIMARY KEY,
+                root_id TEXT NOT NULL,
+                rel_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                video_id TEXT NOT NULL,
+                archived_at INTEGER NOT NULL
             );",
         )
         .map_err(db_err)?;

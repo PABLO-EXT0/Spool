@@ -1,0 +1,634 @@
+package dev.pabloext0.spool.ui
+
+import android.app.Application
+import android.content.IntentSender
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.exoplayer.ExoPlayer
+import coil.ImageLoader
+import dev.pabloext0.spool.data.ArchiveManager
+import dev.pabloext0.spool.data.CacheEntryEntity
+import dev.pabloext0.spool.data.HostEntity
+import dev.pabloext0.spool.data.MediaRootEntity
+import dev.pabloext0.spool.data.SpoolDatabase
+import dev.pabloext0.spool.data.SpoolRepository
+import dev.pabloext0.spool.data.VideoEntity
+import dev.pabloext0.spool.link.ConnectionKind
+import dev.pabloext0.spool.link.MediaRoot
+import dev.pabloext0.spool.link.PairedHost
+import dev.pabloext0.spool.link.SpoolApiClient
+import dev.pabloext0.spool.link.VideoAvailability
+import dev.pabloext0.spool.net.LocalWifiManager
+import dev.pabloext0.spool.player.SpoolPlayerController
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class SpoolViewModel(application: Application) : AndroidViewModel(application), SpoolActions {
+    private val wifiManager = LocalWifiManager(application)
+    private val db = SpoolDatabase.getInstance(application)
+    private val repository = SpoolRepository(application, db, wifiManager)
+    private val archiveManager = ArchiveManager(application)
+
+    private val playerController = SpoolPlayerController(
+        context = application,
+        scope = viewModelScope,
+        onResumeSync = { videoId, posMs ->
+            val host = _uiState.value.activeHost ?: return@SpoolPlayerController
+            viewModelScope.launch {
+                repository.syncResume(host, videoId, posMs)
+            }
+        },
+    )
+
+    override val imageLoader: ImageLoader get() = repository.imageLoader
+
+    private val _uiState = MutableStateFlow(SpoolUiState())
+    override val uiState: StateFlow<SpoolUiState> = _uiState.asStateFlow()
+
+    private var cachedRawVideos: List<VideoEntity> = emptyList()
+    private var cachedRawRoots: List<MediaRootEntity> = emptyList()
+    private var cachedEntries: List<CacheEntryEntity> = emptyList()
+    private var ftsMatchingIds: Set<String>? = null
+    private var activeHostJob: kotlinx.coroutines.Job? = null
+    private var currentApiClient: SpoolApiClient? = null
+    private var currentOkHttp: okhttp3.OkHttpClient? = null
+
+    init {
+        wifiManager.startMonitoring()
+
+        viewModelScope.launch {
+            val budget = repository.getCacheBudgetGb()
+            _uiState.update { it.copy(cacheBudgetGb = budget) }
+        }
+
+        viewModelScope.launch {
+            wifiManager.discoveredHosts.collectLatest { discovered ->
+                _uiState.update { it.copy(discoveredHosts = discovered) }
+            }
+        }
+
+        viewModelScope.launch {
+            wifiManager.connectionKind.collectLatest { kind ->
+                _uiState.update { it.copy(connectionKind = kind) }
+            }
+        }
+
+        viewModelScope.launch {
+            playerController.playbackState.collectLatest { playback ->
+                _uiState.update { it.copy(playback = playback) }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.observeHosts().collectLatest { hostEntities ->
+                val hosts = hostEntities.map { it.toModel() }
+                val storedActiveId = repository.getActiveHostId()
+                val currentActive = _uiState.value.activeHost
+                val nextActive = hosts.firstOrNull { it.hostId == currentActive?.hostId }
+                    ?: hosts.firstOrNull { it.hostId == storedActiveId }
+                    ?: hosts.firstOrNull()
+
+                val hostChanged = nextActive?.hostId != currentActive?.hostId
+                _uiState.update { state ->
+                    state.copy(
+                        hosts = hosts,
+                        activeHost = nextActive,
+                        statusMessage = if (nextActive == null) {
+                            "Pair your PC to browse your library"
+                        } else if (state.statusMessage == "Pair your PC to browse your library") {
+                            "Connected to ${nextActive.hostName}"
+                        } else {
+                            state.statusMessage
+                        },
+                    )
+                }
+
+                if (nextActive != null && (hostChanged || activeHostJob == null)) {
+                    bindToHost(nextActive)
+                } else if (nextActive == null) {
+                    activeHostJob?.cancel()
+                    activeHostJob = null
+                    currentApiClient = null
+                    currentOkHttp = null
+                    cachedRawVideos = emptyList()
+                    cachedRawRoots = emptyList()
+                    cachedEntries = emptyList()
+                    rebuildDerivedState()
+                }
+            }
+        }
+    }
+
+    private fun bindToHost(host: PairedHost) {
+        activeHostJob?.cancel()
+        currentOkHttp = repository.buildPinnedOkHttpClient(host)
+        currentApiClient = repository.buildApiClient(host)
+
+        activeHostJob = viewModelScope.launch {
+            launch {
+                repository.observeRoots(host.hostId).collectLatest { roots ->
+                    cachedRawRoots = roots
+                    val defaultDest = _uiState.value.archiveDestRootId
+                        ?.takeIf { id -> roots.any { it.rootId == id } }
+                        ?: roots.firstOrNull { it.online }?.rootId
+                        ?: roots.firstOrNull()?.rootId
+                    _uiState.update { it.copy(archiveDestRootId = defaultDest) }
+                    rebuildDerivedState()
+                }
+            }
+            launch {
+                repository.observeVideos(host.hostId).collectLatest { videos ->
+                    cachedRawVideos = videos
+                    rebuildDerivedState()
+                }
+            }
+            launch {
+                repository.observeCacheEntries(host.hostId).collectLatest { entries ->
+                    cachedEntries = entries
+                    rebuildDerivedState()
+                }
+            }
+        }
+
+        refreshLibrary()
+    }
+
+    private fun rebuildDerivedState() {
+        val state = _uiState.value
+        val host = state.activeHost
+        val api = currentApiClient
+        val cacheByVideoId = cachedEntries.associateBy { it.videoId }
+        val rootOnlineMap = cachedRawRoots.associate { it.rootId to it.online }
+        val authHeader = host?.bearerToken?.let { "Bearer $it" }
+
+        val allUiItems = cachedRawVideos.map { entity ->
+            val cache = cacheByVideoId[entity.videoId]
+            UiVideoItem(
+                id = entity.videoId,
+                rootId = entity.rootId,
+                title = entity.title,
+                folder = entity.folder,
+                fileName = entity.fileName,
+                fileSize = entity.fileSize,
+                durationMs = entity.durationMs,
+                width = entity.width,
+                height = entity.height,
+                container = entity.container,
+                videoCodec = entity.videoCodec,
+                audioCodec = entity.audioCodec,
+                needsRemux = entity.needsRemux,
+                thumbReady = entity.thumbReady,
+                favorite = entity.favorite,
+                resumeMs = entity.resumeMs,
+                availability = entity.availabilityEnum(),
+                pinned = cache?.pinned == true,
+                cached = cache != null,
+                localPath = cache?.filePath,
+                thumbUrl = if (entity.thumbReady) api?.thumbnailUrl(entity.videoId) else null,
+                thumbAuthHeader = if (entity.thumbReady) authHeader else null,
+            )
+        }
+
+        val query = state.searchQuery.trim()
+        val ftsIds = ftsMatchingIds
+        val filtered = allUiItems.filter { item ->
+            val matchesFilter = when (state.filter) {
+                LibraryFilter.ALL -> true
+                LibraryFilter.AVAILABLE -> item.availability == VideoAvailability.AVAILABLE || item.cached
+                LibraryFilter.PINNED -> item.pinned
+                LibraryFilter.FAVORITES -> item.favorite
+                LibraryFilter.FOLDERS -> state.selectedFolder == null || item.folder == state.selectedFolder
+            }
+            val matchesFolder = state.selectedFolder == null || item.folder == state.selectedFolder
+            val matchesQuery = when {
+                query.isEmpty() -> true
+                ftsIds != null -> item.id in ftsIds
+                else -> item.title.contains(query, ignoreCase = true) ||
+                    item.folder.contains(query, ignoreCase = true) ||
+                    item.fileName.contains(query, ignoreCase = true)
+            }
+            matchesFilter && matchesFolder && matchesQuery
+        }
+
+        val addedAtById = cachedRawVideos.associate { it.videoId to it.addedAt }
+        val sorted = when (state.sortOrder) {
+            SortOrder.DATE_DESC -> filtered.sortedByDescending { addedAtById[it.id] ?: 0L }
+            SortOrder.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
+            SortOrder.SIZE_DESC -> filtered.sortedByDescending { it.fileSize }
+            SortOrder.DURATION_DESC -> filtered.sortedByDescending { it.durationMs ?: 0L }
+        }
+
+        val continueWatching = allUiItems
+            .filter { it.resumeMs > 0L && (it.durationMs == null || it.resumeMs < it.durationMs - 15_000L) }
+            .take(12)
+
+        val folders = allUiItems
+            .groupBy { it.rootId to it.folder }
+            .map { (key, list) ->
+                UiFolderItem(
+                    rootId = key.first,
+                    folder = key.second.ifBlank { "/" },
+                    videoCount = list.size,
+                    totalBytes = list.sumOf { it.fileSize },
+                    online = rootOnlineMap[key.first] ?: true,
+                )
+            }
+            .sortedBy { it.folder.lowercase() }
+
+        val pinnedBytes = cachedEntries.filter { it.pinned }.sumOf { it.sizeBytes }
+        val cachedUnpinnedBytes = cachedEntries.filter { !it.pinned }.sumOf { it.sizeBytes }
+        val pinnedVideos = allUiItems.filter { it.pinned }
+        val roots: List<MediaRoot> = cachedRawRoots.map { it.toModel() }
+
+        _uiState.update {
+            it.copy(
+                videos = sorted,
+                continueWatching = continueWatching,
+                folders = folders,
+                roots = roots,
+                totalVideoCount = allUiItems.size,
+                pinnedBytes = pinnedBytes,
+                cachedUnpinnedBytes = cachedUnpinnedBytes,
+                pinnedVideos = pinnedVideos,
+            )
+        }
+    }
+
+    override fun updateSearch(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        val host = _uiState.value.activeHost
+        if (query.isBlank() || host == null) {
+            ftsMatchingIds = null
+            rebuildDerivedState()
+            return
+        }
+        viewModelScope.launch {
+            ftsMatchingIds = repository.searchVideosFts(host.hostId, query)
+            rebuildDerivedState()
+        }
+    }
+
+    override fun setFilter(filter: LibraryFilter) {
+        _uiState.update {
+            it.copy(
+                filter = filter,
+                selectedFolder = if (filter != LibraryFilter.FOLDERS) null else it.selectedFolder,
+            )
+        }
+        rebuildDerivedState()
+    }
+
+    override fun setSort(sort: SortOrder) {
+        _uiState.update { it.copy(sortOrder = sort) }
+        rebuildDerivedState()
+    }
+
+    override fun selectFolder(folder: String?) {
+        _uiState.update { it.copy(selectedFolder = folder) }
+        rebuildDerivedState()
+    }
+
+    override fun refreshLibrary() {
+        val host = _uiState.value.activeHost ?: return
+        if (_uiState.value.isSyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true, statusMessage = "Syncing with ${host.hostName}...") }
+            val result = repository.syncHost(host)
+            result.onSuccess { count ->
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        connectionKind = if (wifiManager.connectionKind.value == ConnectionKind.DIRECT_WIFI) {
+                            ConnectionKind.DIRECT_WIFI
+                        } else {
+                            ConnectionKind.HOME_LAN
+                        },
+                        statusMessage = if (count > 0) {
+                            "Synced $count updates from ${host.hostName}"
+                        } else {
+                            "Up to date with ${host.hostName}"
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        connectionKind = ConnectionKind.OFFLINE,
+                        statusMessage = "Offline — ${err.message ?: "host unreachable"}",
+                    )
+                }
+            }
+        }
+    }
+
+    override fun toggleFavorite(videoId: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            repository.toggleFavorite(host, videoId)
+        }
+    }
+
+    override fun togglePin(videoId: String) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(notice = "Updating offline pin...") }
+            val result = repository.togglePin(host, videoId)
+            result.onSuccess { pinned ->
+                _uiState.update {
+                    it.copy(notice = if (pinned) "Pinned for offline playback" else "Unpinned from offline cache")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(notice = "Pin failed: ${err.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
+    override fun setCacheBudgetGb(gb: Int) {
+        val clamped = gb.coerceIn(1, 256)
+        _uiState.update { it.copy(cacheBudgetGb = clamped) }
+        viewModelScope.launch {
+            repository.setCacheBudgetGb(clamped)
+        }
+    }
+
+    override fun clearUnpinnedCache() {
+        viewModelScope.launch {
+            val count = repository.clearUnpinnedCache()
+            _uiState.update { it.copy(notice = "Cleared $count unpinned cached video(s)") }
+        }
+    }
+
+    override fun openVideo(videoId: String) {
+        val item = _uiState.value.videos.firstOrNull { it.id == videoId }
+            ?: _uiState.value.continueWatching.firstOrNull { it.id == videoId }
+            ?: _uiState.value.pinnedVideos.firstOrNull { it.id == videoId }
+            ?: return
+        val host = _uiState.value.activeHost
+        if (host != null && item.cached) {
+            viewModelScope.launch {
+                repository.touchCacheEntry(host.hostId, item.id)
+            }
+        }
+        playerController.play(item, currentApiClient, currentOkHttp)
+    }
+
+    override fun closePlayer() {
+        playerController.close()
+    }
+
+    override fun obtainPlayer(): ExoPlayer = playerController.obtainPlayer()
+
+    override fun openExternalPlayer(video: UiVideoItem) {
+        playerController.openExternalPlayer(video, currentApiClient)
+    }
+
+    override fun switchHost(hostId: String) {
+        val target = _uiState.value.hosts.firstOrNull { it.hostId == hostId } ?: return
+        viewModelScope.launch {
+            repository.setActiveHostId(hostId)
+            _uiState.update { it.copy(activeHost = target, notice = "Switched to ${target.hostName}") }
+            bindToHost(target)
+        }
+    }
+
+    override fun removeHost(hostId: String) {
+        viewModelScope.launch {
+            repository.removeHost(hostId)
+            _uiState.update { it.copy(notice = "Removed paired PC") }
+        }
+    }
+
+    override fun startDiscovery() {
+        wifiManager.startDiscovery()
+        _uiState.update { it.copy(notice = "Scanning local network for Spool hosts...") }
+    }
+
+    override fun pairWithQr(rawUri: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(pairingBusy = true, pairingError = null) }
+            val result = repository.pairWithQr(rawUri, Build.MODEL ?: "Android Phone")
+            result.onSuccess { host ->
+                _uiState.update {
+                    it.copy(
+                        pairingBusy = false,
+                        pairingError = null,
+                        activeHost = host,
+                        notice = "Paired with ${host.hostName}",
+                    )
+                }
+                bindToHost(host)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        pairingBusy = false,
+                        pairingError = err.message ?: "QR pairing failed",
+                    )
+                }
+            }
+        }
+    }
+
+    override fun pairManually(
+        host: String,
+        port: Int,
+        token: String,
+        sasCode: String,
+        fingerprintSha256: String,
+        deviceName: String,
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(pairingBusy = true, pairingError = null) }
+            val result = repository.pairManually(
+                host = host,
+                port = port,
+                token = token,
+                sasCode = sasCode,
+                fingerprintSha256 = fingerprintSha256,
+                deviceName = deviceName.ifBlank { Build.MODEL ?: "Android Phone" },
+            )
+            result.onSuccess { paired ->
+                _uiState.update {
+                    it.copy(
+                        pairingBusy = false,
+                        pairingError = null,
+                        activeHost = paired,
+                        notice = "Paired with ${paired.hostName}",
+                    )
+                }
+                bindToHost(paired)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        pairingBusy = false,
+                        pairingError = err.message ?: "Manual pairing failed",
+                    )
+                }
+            }
+        }
+    }
+
+    override fun connectDirectWifi(ssid: String, passphrase: String) {
+        _uiState.update { it.copy(pairingBusy = true, pairingError = null) }
+        wifiManager.connectDirectWifi(ssid, passphrase) { result ->
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        pairingBusy = false,
+                        connectionKind = ConnectionKind.DIRECT_WIFI,
+                        notice = "Connected to Direct Wi-Fi '$ssid'",
+                    )
+                }
+                _uiState.value.activeHost?.let { host ->
+                    currentOkHttp = repository.buildPinnedOkHttpClient(host)
+                    currentApiClient = repository.buildApiClient(host)
+                    refreshLibrary()
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        pairingBusy = false,
+                        pairingError = err.message ?: "Direct Wi-Fi failed",
+                    )
+                }
+            }
+        }
+    }
+
+    override fun loadArchiveQueue() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    archiveBusy = true,
+                    archiveProgressText = "Scanning camera videos...",
+                    archiveReport = null,
+                    backupConfirmed = false,
+                )
+            }
+            val found = archiveManager.queryCameraVideos()
+            _uiState.update {
+                it.copy(
+                    archiveCandidates = found,
+                    archiveBusy = false,
+                    archiveProgressText = if (found.isEmpty()) "No local videos found" else "${found.size} videos ready",
+                )
+            }
+        }
+    }
+
+    override fun toggleArchiveSelection(contentUri: String) {
+        _uiState.update { state ->
+            state.copy(
+                archiveCandidates = state.archiveCandidates.map { candidate ->
+                    if (candidate.contentUri == contentUri && !candidate.alreadyArchived) {
+                        candidate.copy(selected = !candidate.selected)
+                    } else {
+                        candidate
+                    }
+                }
+            )
+        }
+    }
+
+    override fun setArchiveDestRoot(rootId: String) {
+        _uiState.update { it.copy(archiveDestRootId = rootId) }
+    }
+
+    override fun startArchiveTransfer() {
+        val state = _uiState.value
+        val api = currentApiClient ?: run {
+            _uiState.update { it.copy(notice = "Connect to your PC before archiving") }
+            return
+        }
+        val destRootId = state.archiveDestRootId ?: state.roots.firstOrNull { it.online }?.id ?: run {
+            _uiState.update { it.copy(notice = "Select a destination library root") }
+            return
+        }
+        val selected = state.archiveCandidates.filter { it.selected }
+        if (selected.isEmpty()) {
+            _uiState.update { it.copy(notice = "Select at least one video to archive") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    archiveBusy = true,
+                    archiveReport = null,
+                    backupConfirmed = false,
+                    archiveProgressText = "Checking duplicates on PC...",
+                )
+            }
+            val checked = archiveManager.checkAndHashCandidates(
+                apiClient = api,
+                rootId = destRootId,
+                candidates = selected,
+                onProgress = { msg -> _uiState.update { it.copy(archiveProgressText = msg) } },
+            )
+            val toUpload = checked.filter { !it.alreadyArchived }
+            val report = archiveManager.uploadSelected(
+                apiClient = api,
+                rootId = destRootId,
+                selected = toUpload,
+                onProgress = { msg -> _uiState.update { it.copy(archiveProgressText = msg) } },
+            )
+
+            val verifiedSet = report.verifiedUris.toSet()
+            _uiState.update { s ->
+                s.copy(
+                    archiveBusy = false,
+                    archiveReport = report,
+                    archiveProgressText = "Verified ${report.verifiedCount} video(s)" +
+                        if (report.failedCount > 0) ", ${report.failedCount} failed" else "",
+                    archiveCandidates = s.archiveCandidates.map { candidate ->
+                        if (candidate.contentUri in verifiedSet) {
+                            candidate.copy(alreadyArchived = true, selected = false)
+                        } else {
+                            candidate
+                        }
+                    },
+                )
+            }
+            if (report.verifiedCount > 0) refreshLibrary()
+        }
+    }
+
+    override fun setBackupConfirmed(confirmed: Boolean) {
+        _uiState.update { it.copy(backupConfirmed = confirmed) }
+    }
+
+    override fun buildDeleteRequestIntentSender(): IntentSender? {
+        val state = _uiState.value
+        if (!state.backupConfirmed) return null
+        val verified = state.archiveReport?.verifiedUris.orEmpty()
+        return archiveManager.buildDeleteRequestIntentSender(verified)
+    }
+
+    override fun onArchiveDeleteCompleted(deletedCount: Int) {
+        _uiState.update {
+            it.copy(
+                backupConfirmed = false,
+                archiveReport = null,
+                notice = "Deleted $deletedCount archived video(s) from phone",
+            )
+        }
+        loadArchiveQueue()
+    }
+
+    override fun dismissNotice() {
+        _uiState.update { it.copy(notice = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        playerController.release()
+        wifiManager.close()
+    }
+}
