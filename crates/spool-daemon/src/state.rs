@@ -374,6 +374,50 @@ pub fn is_autostart_enabled() -> bool {
     }
 }
 
+/// If running from an ephemeral AppImage mount (`/tmp/.mount_*`) or with
+/// `APPIMAGE` set, atomically copy `exe` to `$XDG_DATA_HOME/spool/bin/spoold`
+/// (falling back to `$HOME/.local/share/spool/bin/spoold`) so autostart survives
+/// closing the AppImage or rebooting.
+#[cfg(unix)]
+pub fn persistent_spoold_path(exe: &Path) -> SpoolResult<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let is_ephemeral = exe.starts_with("/tmp/.mount_")
+        || std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
+    if !is_ephemeral {
+        return Ok(exe.to_path_buf());
+    }
+
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|s| !s.is_empty())
+                .map(|home| PathBuf::from(home).join(".local").join("share"))
+        })
+        .ok_or_else(|| {
+            SpoolError::Config(
+                "could not resolve XDG_DATA_HOME or HOME for persistent spoold".into(),
+            )
+        })?;
+
+    let bin_dir = data_home.join("spool").join("bin");
+    std::fs::create_dir_all(&bin_dir)?;
+
+    let dest = bin_dir.join("spoold");
+    if exe == dest {
+        return Ok(dest);
+    }
+
+    let tmp = bin_dir.join(".spoold.tmp");
+    std::fs::copy(exe, &tmp)?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(&tmp, &dest)?;
+
+    Ok(dest)
+}
+
 /// Install and enable `~/.config/systemd/user/spool-daemon.service`.
 pub fn install_systemd_service(exec_override: Option<&Path>) -> SpoolResult<PathBuf> {
     let unit_path = systemd_user_service_path()
@@ -383,10 +427,21 @@ pub fn install_systemd_service(exec_override: Option<&Path>) -> SpoolResult<Path
         std::fs::create_dir_all(parent)?;
     }
 
-    let exec_start = if let Some(path) = exec_override {
-        path.to_string_lossy().into_owned()
-    } else if let Ok(current) = std::env::current_exe() {
-        current.to_string_lossy().into_owned()
+    let raw_exec = if let Some(path) = exec_override {
+        Some(path.to_path_buf())
+    } else {
+        std::env::current_exe().ok()
+    };
+
+    let exec_start = if let Some(ref exe) = raw_exec {
+        #[cfg(unix)]
+        {
+            persistent_spoold_path(exe)?.to_string_lossy().into_owned()
+        }
+        #[cfg(not(unix))]
+        {
+            exe.to_string_lossy().into_owned()
+        }
     } else {
         "%h/.local/bin/spoold".to_string()
     };

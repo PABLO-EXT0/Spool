@@ -214,12 +214,13 @@ impl AuthStore {
 
         let qr = QrCode::new(qr_uri.as_bytes())
             .map_err(|e| SpoolError::Pairing(format!("failed to encode pairing QR code: {e}")))?;
-        let qr_svg = qr
+        let qr_svg_raw = qr
             .render::<svg::Color>()
             .min_dimensions(240, 240)
             .dark_color(svg::Color("#111111"))
             .light_color(svg::Color("#ffffff"))
             .build();
+        let qr_svg = strip_xml_decl(&qr_svg_raw);
 
         let info = PairingSessionInfo {
             session_id,
@@ -563,6 +564,21 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0 && a.len() == b.len()
 }
 
+/// Trim leading whitespace and strip a leading `<?xml ...?>` declaration
+/// (case-insensitive) plus any whitespace immediately following it.
+fn strip_xml_decl(svg: &str) -> String {
+    let trimmed = svg.trim_start();
+    if trimmed
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("<?xml"))
+    {
+        if let Some(end) = trimmed.find("?>") {
+            return trimmed[end + 2..].trim_start().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// RFC 3986 unreserved-character percent encoder for QR URI query parameters.
 fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -699,7 +715,8 @@ mod tests {
         assert!(session
             .qr_uri
             .contains(&format!("&fp={}", store.cert_fingerprint_sha256())));
-        assert!(session.qr_svg.contains("<svg"));
+        assert!(session.qr_svg.starts_with("<svg"));
+        assert!(!session.qr_svg.contains("<?xml"));
         assert!(store.active_pairing().is_some());
 
         let resp = store

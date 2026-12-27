@@ -92,24 +92,55 @@ pub fn local_lan_ipv4s() -> Vec<Ipv4Addr> {
     addrs
 }
 
-/// Parses `inet <ip>/<prefix>` tokens from `ip -4 -o addr show` output.
+fn interface_priority(iface: &str) -> u8 {
+    let name = iface.split('@').next().unwrap_or(iface);
+    if name.starts_with("en") || name.starts_with("eth") || name.starts_with("wl") {
+        0
+    } else if [
+        "docker",
+        "virbr",
+        "br-",
+        "veth",
+        "tailscale",
+        "underpass",
+        "tun",
+        "tap",
+        "wg",
+        "cni",
+        "flannel",
+        "podman",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+    {
+        2
+    } else {
+        1
+    }
+}
+
+/// Parses `inet <ip>/<prefix>` tokens from `ip -4 -o addr show` output,
+/// ordering physical LAN interfaces ahead of other and virtual/container/VPN interfaces.
 pub(crate) fn parse_ip_addr_show(output: &str) -> Vec<Ipv4Addr> {
-    let mut result = Vec::new();
+    let mut entries: Vec<(u8, Ipv4Addr)> = Vec::new();
     for line in output.lines() {
         let mut tokens = line.split_whitespace();
+        let _idx = tokens.next();
+        let iface = tokens.next().unwrap_or("");
         while let Some(tok) = tokens.next() {
             if tok == "inet" {
                 if let Some(cidr) = tokens.next() {
                     let ip_str = cidr.split('/').next().unwrap_or(cidr);
                     if let Ok(ip) = ip_str.parse::<Ipv4Addr>() {
-                        result.push(ip);
+                        entries.push((interface_priority(iface), ip));
                     }
                 }
                 break;
             }
         }
     }
-    result
+    entries.sort_by_key(|(prio, _)| *prio);
+    entries.into_iter().map(|(_, ip)| ip).collect()
 }
 
 fn probe_udp_source_ipv4(target: &str) -> Option<Ipv4Addr> {

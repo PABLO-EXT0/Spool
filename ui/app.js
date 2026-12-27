@@ -31,11 +31,12 @@
 
   /**
    * Defense-in-depth sanitizer for the local daemon's inline QR SVG.
-   * Only accepts markup starting with `<svg` and strips active content.
+   * Strips an optional leading XML declaration, only accepts markup starting
+   * with `<svg`, and strips active content.
    */
   function sanitizeQrSvg(rawSvg) {
     if (typeof rawSvg !== 'string') return null;
-    const trimmed = rawSvg.trim();
+    const trimmed = rawSvg.trim().replace(/^<\?xml[\s\S]*?\?>\s*/i, '');
     if (!trimmed.toLowerCase().startsWith('<svg')) return null;
 
     const parser = new DOMParser();
@@ -621,6 +622,47 @@
     }
   }
 
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (_err) {
+        // Fall through to legacy textarea fallback.
+      }
+    }
+
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    try {
+      textarea.select();
+      textarea.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      if (!ok) throw new Error('Clipboard copy was rejected.');
+    } finally {
+      textarea.remove();
+    }
+  }
+
+  async function handleCopyPairingLink() {
+    const uri = state.activePairing && state.activePairing.qr_uri;
+    if (!uri) {
+      showToast('No active pairing link to copy.', 'error');
+      return;
+    }
+    try {
+      await copyTextToClipboard(uri);
+      showToast('Pairing link copied', 'success');
+    } catch (err) {
+      showToast(`Could not copy pairing link: ${formatError(err)}`, 'error');
+    }
+  }
+
   async function handleCancelPairing() {
     try {
       await invoke('cancel_pairing');
@@ -776,6 +818,7 @@
     });
 
     // Pairing modal controls
+    $('btn-copy-pair-link').addEventListener('click', handleCopyPairingLink);
     $('btn-qr-close').addEventListener('click', closePairingModal);
     $('btn-qr-close-x').addEventListener('click', closePairingModal);
     $('btn-qr-cancel').addEventListener('click', handleCancelPairing);

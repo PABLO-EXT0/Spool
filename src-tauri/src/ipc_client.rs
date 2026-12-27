@@ -294,11 +294,60 @@ impl IpcClient {
     }
 }
 
+#[cfg(unix)]
+fn persist_bundled_spoold(src: &std::path::Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let is_ephemeral = src.starts_with("/tmp/.mount_")
+        || std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
+    if !is_ephemeral {
+        return None;
+    }
+
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|s| !s.is_empty())
+                .map(|home| PathBuf::from(home).join(".local").join("share"))
+        })?;
+
+    let bin_dir = data_home.join("spool").join("bin");
+    let dest = bin_dir.join(SPOOLD_BIN_NAME);
+    if src == dest {
+        return Some(dest);
+    }
+
+    let needs_copy = match (std::fs::metadata(src), std::fs::metadata(&dest)) {
+        (Ok(src_meta), Ok(dest_meta)) => {
+            src_meta.len() != dest_meta.len()
+                || src_meta.modified().ok() != dest_meta.modified().ok()
+        }
+        (Ok(_), Err(_)) => true,
+        (Err(_), _) => return None,
+    };
+
+    if needs_copy {
+        std::fs::create_dir_all(&bin_dir).ok()?;
+        let tmp = bin_dir.join(".spoold.tmp");
+        std::fs::copy(src, &tmp).ok()?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).ok()?;
+        std::fs::rename(&tmp, &dest).ok()?;
+    }
+
+    Some(dest)
+}
+
 fn locate_spoold() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let sibling = dir.join(SPOOLD_BIN_NAME);
             if sibling.is_file() {
+                #[cfg(unix)]
+                if let Some(persisted) = persist_bundled_spoold(&sibling) {
+                    return persisted;
+                }
                 return sibling;
             }
         }
@@ -308,6 +357,9 @@ fn locate_spoold() -> PathBuf {
     if let Some(appdir) = std::env::var_os("APPDIR") {
         let bundled = PathBuf::from(appdir).join("usr/bin").join(SPOOLD_BIN_NAME);
         if bundled.is_file() {
+            if let Some(persisted) = persist_bundled_spoold(&bundled) {
+                return persisted;
+            }
             return bundled;
         }
     }

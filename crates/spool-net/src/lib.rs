@@ -87,10 +87,37 @@ mod tests {
         assert_eq!(
             ips,
             vec![
-                Ipv4Addr::new(127, 0, 0, 1),
                 Ipv4Addr::new(192, 168, 1, 50),
+                Ipv4Addr::new(127, 0, 0, 1),
                 Ipv4Addr::new(10, 8, 0, 2),
             ]
+        );
+    }
+
+    #[test]
+    fn prioritizes_physical_lan_over_virtual_interfaces_regardless_of_order() {
+        let sample_virtual_first = "\
+3: virbr0    inet 192.168.122.1/24 brd 192.168.122.255 scope global virbr0\\       valid_lft forever preferred_lft forever
+4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\\       valid_lft forever preferred_lft forever
+2: enp8s0    inet 192.168.100.3/24 brd 192.168.100.255 scope global enp8s0\\       valid_lft 3600 preferred_lft 3600
+";
+        let parsed_a = ip::parse_ip_addr_show(sample_virtual_first);
+        assert_eq!(parsed_a[0], Ipv4Addr::new(192, 168, 100, 3));
+        assert_eq!(
+            ip::select_primary_lan_ip(&parsed_a),
+            Some(Ipv4Addr::new(192, 168, 100, 3))
+        );
+
+        let sample_physical_first = "\
+2: enp8s0    inet 192.168.100.3/24 brd 192.168.100.255 scope global enp8s0\\       valid_lft 3600 preferred_lft 3600
+3: virbr0    inet 192.168.122.1/24 brd 192.168.122.255 scope global virbr0\\       valid_lft forever preferred_lft forever
+4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\\       valid_lft forever preferred_lft forever
+";
+        let parsed_b = ip::parse_ip_addr_show(sample_physical_first);
+        assert_eq!(parsed_b[0], Ipv4Addr::new(192, 168, 100, 3));
+        assert_eq!(
+            ip::select_primary_lan_ip(&parsed_b),
+            Some(Ipv4Addr::new(192, 168, 100, 3))
         );
     }
 

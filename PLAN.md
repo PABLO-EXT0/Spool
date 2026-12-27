@@ -51,4 +51,5 @@
 - [x] `.github/workflows/ci.yml` (Linux, Windows, Android, release-scripts) and `.github/workflows/release.yml` (protected `release` environment, pinned APK cert SHA-256, Ed25519 updater signatures, locked `feed` branch)
 - [x] `.github/scripts/*` verified via `bash .github/scripts/test-release-scripts.sh` (`Release scripts OK`)
 - [x] `scripts/build-linux.sh`, `docs/INSTALL.md`, and `docs/TROUBLESHOOTING.md`
-- [ ] First signed release publication (`spool-v0.1.0`) — intentionally held until user completes physical Vivo phone test and approves `Review deployments`
+- [x] First signed release publication (`spool-v0.1.0`)
+- [ ] `0.2.0` fixes (QR SVG XML header sanitization + Copy Pairing Link fallback, AppImage persistent `spoold` binary install, physical LAN interface priority)
