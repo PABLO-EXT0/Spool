@@ -1,0 +1,56 @@
+# Build outputs
+/target
+/node_modules
+/dist
+/src-tauri/target
+/src-tauri/gen
+
+# Android build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.apk
+*.aab
+
+# Local databases & caches
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.webp
+*.jpg
+*.jpeg
+*.png
+!src-tauri/icons/*.png
+
+# Private media & synthetic fixtures
+*.mp4
+*.m4v
+*.mov
+*.mkv
+*.avi
+*.webm
+*.wmv
+*.ts
+*.mts
+*.m2ts
+/fixtures/
+
+# Secrets, identities & signing material
+*.pem
+*.key
+*.key.pub
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+identity.json
+paired_devices.json
+*.secret
+*.pass
+*.sock

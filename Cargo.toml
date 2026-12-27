@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/spool-core",
+    "crates/spool-index",
+    "crates/spool-auth",
+    "crates/spool-media",
+    "crates/spool-net",
+    "crates/spool-daemon",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+authors = ["PABLO-EXT0"]
+repository = "https://github.com/PABLO-EXT0/Spool"
+
+[workspace.dependencies]
+spool-core = { path = "crates/spool-core" }
+spool-index = { path = "crates/spool-index" }
+spool-auth = { path = "crates/spool-auth" }
+spool-media = { path = "crates/spool-media" }
+spool-net = { path = "crates/spool-net" }
+
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+notify = "7"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = "0.26"
+rustls-pemfile = "2"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+hex = "0.4"
+qrcode = "0.14"
+mdns-sd = "0.13"
+directories = "5"
+walkdir = "2"
+mime_guess = "2"
+http-body-util = "0.1"
+bytes = "1"
+tokio-util = { version = "0.7", features = ["io"] }
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tauri-plugin-dialog = "2"

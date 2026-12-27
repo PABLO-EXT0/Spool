@@ -1,0 +1,17 @@
+[package]
+name = "spool-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+spool-core.workspace = true
+rusqlite.workspace = true
+notify.workspace = true
+walkdir.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
