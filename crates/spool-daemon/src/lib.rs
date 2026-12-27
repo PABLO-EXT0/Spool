@@ -21,7 +21,8 @@ use tokio_rustls::TlsAcceptor;
 use tracing::{info, warn};
 
 pub use state::{
-    install_systemd_service, is_autostart_enabled, select_pairing_host, systemd_user_service_path,
+    autostart_disabled_marker_path, ensure_autostart_service_healthy, install_systemd_service,
+    is_autostart_enabled, select_pairing_host, systemd_user_service_path,
     uninstall_systemd_service, DaemonConfig, DaemonState, LogBuffer, LogBufferLayer, StreamTicket,
     StreamTicketStore, STREAM_TICKET_TTL_SECS,
 };

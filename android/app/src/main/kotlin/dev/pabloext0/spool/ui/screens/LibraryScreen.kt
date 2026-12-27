@@ -391,118 +391,71 @@ private fun LibraryHeader(
         else -> "Offline" to CinemaColors.Amber
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Row 1: Brand + aligned 32dp action controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Spool",
-                        color = CinemaColors.Text,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp,
-                    )
-                    Text(
-                        text = formatCount(uiState.totalVideoCount),
-                        color = CinemaColors.Muted,
-                        fontSize = 11.sp,
-                        style = TabularMono,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(CinemaColors.Card)
-                            .border(1.dp, CinemaColors.Border, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(connDot),
-                    )
-                    Text(
-                        text = buildString {
-                            append(connLabel)
-                            uiState.activeHost?.let { append(" · ${it.hostName}") }
-                        },
-                        color = CinemaColors.Muted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = "Spool",
+                    color = CinemaColors.Text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp,
+                )
+                Text(
+                    text = formatCount(uiState.totalVideoCount),
+                    color = CinemaColors.Muted,
+                    fontSize = 11.sp,
+                    style = TabularMono,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaColors.Card)
+                        .border(1.dp, CinemaColors.Border, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // One-tap Home Wi-Fi / Outside Home pill
-                val pillBg = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.14f) else CinemaColors.EmeraldBg
-                val pillBorder = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.45f) else CinemaColors.EmeraldBorder
-                val pillColor = if (uiState.awayMode) CinemaColors.Gold else CinemaColors.Emerald
-                Row(
+                // Quick Archive button (32dp height matching icons)
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(pillBg)
-                        .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
-                        .clickable(onClick = onToggleAwayMode)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(pillColor),
-                    )
-                    Text(
-                        text = if (uiState.awayMode) "Outside Home" else "Home Wi-Fi",
-                        color = pillColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-
-                // Quick Archive button
-                Text(
-                    text = "↑ Archive",
-                    color = CinemaColors.Gold,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
+                        .height(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CinemaColors.Card)
                         .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
                         .clickable(onClick = onNavigateToArchive)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
+                        .padding(horizontal = 10.dp),
+                ) {
+                    Text(
+                        text = "↑ Archive",
+                        color = CinemaColors.Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
 
-                // Manual lock button when App Lock is enabled
+                // Manual lock button when App Lock is enabled (crisp 32dp Box)
                 if (uiState.appLockEnabled) {
-                    IconButton(
-                        onClick = onLockApp,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(32.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(CinemaColors.Card)
-                            .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp)),
+                            .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onLockApp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
@@ -513,15 +466,15 @@ private fun LibraryHeader(
                     }
                 }
 
-                // Refresh button
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !uiState.isSyncing,
+                // Refresh button (crisp 32dp Box — avoids Material3 48dp IconButton inflation)
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CinemaColors.Card)
-                        .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp)),
+                        .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !uiState.isSyncing, onClick = onRefresh),
                 ) {
                     if (uiState.isSyncing) {
                         CircularProgressIndicator(
@@ -538,6 +491,64 @@ private fun LibraryHeader(
                         )
                     }
                 }
+            }
+        }
+
+        // Row 2: Connection status subtitle + one-tap Home Wi-Fi / Outside Home pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(connDot),
+                )
+                Text(
+                    text = buildString {
+                        append(connLabel)
+                        uiState.activeHost?.let { append(" · ${it.hostName}") }
+                    },
+                    color = CinemaColors.Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val pillBg = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.14f) else CinemaColors.EmeraldBg
+            val pillBorder = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.45f) else CinemaColors.EmeraldBorder
+            val pillColor = if (uiState.awayMode) CinemaColors.Gold else CinemaColors.Emerald
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(pillBg)
+                    .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
+                    .clickable(onClick = onToggleAwayMode)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(pillColor),
+                )
+                Text(
+                    text = if (uiState.awayMode) "Outside Home" else "Home Wi-Fi",
+                    color = pillColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
             }
         }
     }

@@ -85,11 +85,14 @@ impl IpcClient {
     /// spawns `spoold` detached in its own session (dropping the `Child` handle
     /// so closing the Tauri window never terminates the background daemon).
     pub async fn ensure_daemon_running(&self) -> Result<(), String> {
+        let bin = locate_spoold();
+        #[cfg(target_os = "linux")]
+        maybe_repair_autostart_service(&bin);
+
         if self.is_reachable().await {
             return Ok(());
         }
 
-        let bin = locate_spoold();
         spawn_detached(&bin)?;
 
         for _ in 0..DAEMON_START_POLL_ATTEMPTS {
@@ -365,6 +368,56 @@ fn locate_spoold() -> PathBuf {
     }
 
     PathBuf::from(SPOOLD_BIN_NAME)
+}
+
+#[cfg(target_os = "linux")]
+fn maybe_repair_autostart_service(bin: &PathBuf) {
+    let data_dir = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(|h| PathBuf::from(h).join(".local/share"))
+        })
+        .map(|d| d.join("spool"));
+
+    if let Some(ref d) = data_dir {
+        if d.join(".autostart-disabled").exists() {
+            return;
+        }
+    }
+
+    let unit_path = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+        })
+        .map(|c| c.join("systemd/user/spool-daemon.service"));
+
+    let needs_install = match unit_path.as_deref() {
+        Some(p) => match std::fs::read_to_string(p) {
+            Err(_) => true,
+            Ok(contents) => contents.contains("/tmp/.mount_"),
+        },
+        None => false,
+    };
+
+    if needs_install && bin.is_file() {
+        let _ = Command::new(bin)
+            .arg("--install-service")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[cfg(unix)]

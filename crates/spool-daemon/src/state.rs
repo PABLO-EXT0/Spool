@@ -490,8 +490,68 @@ pub fn persistent_spoold_path(exe: &Path) -> SpoolResult<PathBuf> {
     Ok(dest)
 }
 
+/// Return the marker file path recording an explicit user opt-out of autostart.
+pub fn autostart_disabled_marker_path() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            return Some(PathBuf::from(xdg).join("spool").join(".autostart-disabled"));
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".local/share/spool")
+                .join(".autostart-disabled")
+        })
+}
+
+/// Best-effort self-heal for `~/.config/systemd/user/spool-daemon.service`.
+/// If the user has not explicitly disabled autostart, installs or repairs the
+/// unit when it is missing, points to a vanished AppImage `/tmp/.mount_` path,
+/// or points to a non-existent `ExecStart` binary.
+pub fn ensure_autostart_service_healthy() -> SpoolResult<bool> {
+    if let Some(marker) = autostart_disabled_marker_path() {
+        if marker.exists() {
+            return Ok(false);
+        }
+    }
+
+    let Some(unit_path) = systemd_user_service_path() else {
+        return Ok(false);
+    };
+
+    let needs_repair = match std::fs::read_to_string(&unit_path) {
+        Err(_) => true,
+        Ok(contents) => {
+            if contents.contains("/tmp/.mount_") {
+                true
+            } else if let Some(exec_line) =
+                contents.lines().find_map(|l| l.strip_prefix("ExecStart="))
+            {
+                let bin = exec_line.trim();
+                bin.is_empty() || (!bin.starts_with("%h") && !Path::new(bin).is_file())
+            } else {
+                true
+            }
+        }
+    };
+
+    if needs_repair {
+        install_systemd_service(None)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 /// Install and enable `~/.config/systemd/user/spool-daemon.service`.
 pub fn install_systemd_service(exec_override: Option<&Path>) -> SpoolResult<PathBuf> {
+    if let Some(marker) = autostart_disabled_marker_path() {
+        let _ = std::fs::remove_file(marker);
+    }
+
     let unit_path = systemd_user_service_path()
         .ok_or_else(|| SpoolError::Config("could not resolve HOME or XDG_CONFIG_HOME".into()))?;
 
@@ -576,6 +636,13 @@ pub fn uninstall_systemd_service() -> SpoolResult<()> {
     let _ = Command::new("systemctl")
         .args(["--user", "daemon-reload"])
         .status();
+
+    if let Some(marker) = autostart_disabled_marker_path() {
+        if let Some(parent) = marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(marker, b"disabled\n");
+    }
 
     Ok(())
 }

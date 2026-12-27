@@ -156,6 +156,10 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         CliAction::Run(config) => {
+            #[cfg(target_os = "linux")]
+            if let Err(err) = spool_daemon::ensure_autostart_service_healthy() {
+                tracing::warn!(error = %err, "could not auto-install spool-daemon systemd service");
+            }
             let handle = start_daemon(config, logs).await?;
             wait_for_shutdown_signal().await;
             handle.shutdown().await;
