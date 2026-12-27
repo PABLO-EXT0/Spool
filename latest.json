@@ -1,22 +1,22 @@
 {
-  "version": "0.3.1",
-  "notes": "- v0.3.1: auto-lock on close/2m inactivity, hide lock UI in decoy, offline pin progress bar, and clean player header spacing (1bf14cf)\n- v0.3.0: auto-install always-on background service and align Android header refresh button (faeb9d9)\n- v0.3.0: upgraded video player, dual-password app lock, private offline vault, away mode toggle, and VLC stream tickets (f23fe3b)\n- v0.2.1: fix Android VPN EPERM socket bind and discovered LAN host tap UX (6bfdabb)\n- v0.2.0: add in-app Check for Updates on desktop and Android (1a0a071)\n- v0.2.0: fix pairing QR rendering, AppImage spoold persistence, and LAN IP priority (6735803)\n- chore: rustfmt db.rs (3bf339d)\n- Fast parallel indexing (~9x speedup), Windows icon/IPC, sidecar bundling, and CI fixes (32fd99f)\n- Phases 3-6: add Android app, android-link, verified archive, Direct Wi-Fi AP, CI/release workflows, and docs (ec9a03c)\n- Phase 2: implement spoold daemon, core crates, docs, Cinema Sheet UI, and Tauri shell (1e7452e)",
-  "pub_date": "2026-12-27T17:19:17Z",
+  "version": "0.4.0",
+  "notes": "- v0.4.0: automatic private remote access via self-hosted blind VPS relay, 1m background lock, decoy lock button, and auto-remove missing files (560a4f2)\n- v0.3.1: auto-lock on close/2m inactivity, hide lock UI in decoy, offline pin progress bar, and clean player header spacing (1bf14cf)\n- v0.3.0: auto-install always-on background service and align Android header refresh button (faeb9d9)\n- v0.3.0: upgraded video player, dual-password app lock, private offline vault, away mode toggle, and VLC stream tickets (f23fe3b)\n- v0.2.1: fix Android VPN EPERM socket bind and discovered LAN host tap UX (6bfdabb)\n- v0.2.0: add in-app Check for Updates on desktop and Android (1a0a071)\n- v0.2.0: fix pairing QR rendering, AppImage spoold persistence, and LAN IP priority (6735803)\n- chore: rustfmt db.rs (3bf339d)\n- Fast parallel indexing (~9x speedup), Windows icon/IPC, sidecar bundling, and CI fixes (32fd99f)\n- Phases 3-6: add Android app, android-link, verified archive, Direct Wi-Fi AP, CI/release workflows, and docs (ec9a03c)",
+  "pub_date": "2026-12-27T18:00:38Z",
   "platforms": {
     "linux-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.3.1/Spool-0.3.1-linux-x86_64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3FUa2ZLdWMyeDRxVkRaM0g3VEhpMlZlZ2wxbzFzK1MvUFdMNWVCeXpqeE9USWdJV0xmWEsyM3l6SDFRY3gwK0Q1NXRVOWZFRHFhUkl0U3JYOEV2VndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzkxOTU1CWZpbGU6U3Bvb2wtMC4zLjEtbGludXgteDg2XzY0LkFwcEltYWdlCXZlcnNpb246MC4zLjEKT216VVJYalRnc3R6TmdsVzdxWnNZWjRDdjNjVHN3T1JWZ3Zzb1JYYUtKRTBISEFDZG9mbmt0UFB1bW5BeDVNVlNUR0lkVU81UTlMTjRTaHc1Q2VoQkE9PQo=",
-      "sha256": "f777c9a3928037e2bb9bc75c69e62dea6e1c9dee8ca1dfded2935da5b505deea"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.0/Spool-0.4.0-linux-x86_64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3VrTExVODhvVVZEQURiVXIxeHYyUWZ3SUtQOFp0TzNlR1lqUFlmUFRjMlBTdXNIajFkbVA1RWhjdHNxZUc5cTdia2UzbEc0RTdCczJnaXRIbHZhL2dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzk0NDM3CWZpbGU6U3Bvb2wtMC40LjAtbGludXgteDg2XzY0LkFwcEltYWdlCXZlcnNpb246MC40LjAKWHMyTkFaaDl6WlJlZVROOUtwOFRaMWkrVDFQZTZ6N1BvejdIZWxwUStNekZHRWg1dFFJY2V3UXRPa1dFbFJlcFhBQnYxdCtWYldidVpCOTl6czE4QlE9PQo=",
+      "sha256": "7eabefe0d67971cf640f05176463bc19464c169ee58547e0acd225dd84321edc"
     },
     "windows-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.3.1/Spool-0.3.1-windows-x86_64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3JDbkpMNU4rOS9EQ0p0QU9rdDRQRGpnUkFmTitaYjRzaDlDeklBTGpXcllhSUJHRVZ5ODNnRDFpM2dBYllseERoRzNNUkRjL1Y5c3p4TDNZZC9ycWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzkxOTU2CWZpbGU6U3Bvb2wtMC4zLjEtd2luZG93cy14ODZfNjQtc2V0dXAuZXhlCXZlcnNpb246MC4zLjEKSU01RmdnMlJhTlowaUY0MmNYcXQzbGFleEthQ0NuK0VQeUFRRVM2b215djV0WnVOMXpIUWRKNzJmajFjTzhGNjhRK1dPem1xeTRrZjVleXFrTDJiQnc9PQo=",
-      "sha256": "e79437076c9b1ce903b0b324551223f69dee5e38f7ebaae747a459d3563f7b75"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.0/Spool-0.4.0-windows-x86_64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3EyK1Y5cnJpbHU3aUEvSGphcGwyMytaeXZTTmQ0eXR0ejFCSC9RRW1BWDdIbWFiVnJZdDRLd2NGRElrQng4VnN0TUJGRDVkc1NWOGM3UUpoR3lSMXdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzk0NDM4CWZpbGU6U3Bvb2wtMC40LjAtd2luZG93cy14ODZfNjQtc2V0dXAuZXhlCXZlcnNpb246MC40LjAKd0RjYjZya2JEN3gzeGNUeFYvNGk3c2h2OE9ZT25pazliQjJvSTMzbHpvcFFqVmlLd1U0VHZtZFBlVjlYd1hvek1NbHJTdFYwSmJiNGNOeDdvYkUxQlE9PQo=",
+      "sha256": "ea37ec54696e39790a8693c8c4fe57eca521f5871968e451cd2efef8f2513454"
     },
     "android-aarch64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.3.1/Spool-0.3.1-android-arm64.apk",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM2pHYTUrcW1UenJnaE80MXJmSVVhTDhvdHhvbXM2S3pNRXRIcDB6WEZlN1VwTzArSjdCd2JqUjNQdk5ZUk9EV0wwM2xyT3BGVlh6WExIK0VubXZ6cUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzkxOTU2CWZpbGU6U3Bvb2wtMC4zLjEtYW5kcm9pZC1hcm02NC5hcGsJdmVyc2lvbjowLjMuMQpPblZSbzAzM3lkcEpmc0ZZK0FnejQ5U2V5amdVaU93d0tKT3ZIT1BQSXZiQy90RnNkU1F1NWNyTTViejhlT3k0TkRVbW5iak1hWmtCcEVKdHhUTDdCQT09Cg==",
-      "sha256": "b5dd2506d18872140f0ed67ad309335534b1804075b245e99ea6ecc0818a4ae9"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.0/Spool-0.4.0-android-arm64.apk",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM20rNFZWbXdKN01YaEpMbnl4ZGNRVVpTMDZHdzBMVUw4bTRHR084UHlNanFvMEdaSHo1Y0ExeThDUkxNaXRXVk9UWWx4Uk1VL3BadGhuTVhjRG9jQ2djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzk0NDM4CWZpbGU6U3Bvb2wtMC40LjAtYW5kcm9pZC1hcm02NC5hcGsJdmVyc2lvbjowLjQuMAo3MGNDR3ZkZWd6RGlUQTArZzBjdVFkRDd6aEpqYmd2eklZVXZMMTBTaW9uaUl0V1F6QTlTQ05KZFpRbzcwVWl4SXlpdlN3QzJiNzd1bGs4c1NSVm5BQT09Cg==",
+      "sha256": "b6e44dfae209c3211fd803e6bbe62f7e6899638dc610b98f2b1f0f60bddabc32"
     }
   }
 }
