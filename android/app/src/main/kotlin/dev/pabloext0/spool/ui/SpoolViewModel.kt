@@ -104,8 +104,9 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                 viewModelScope.launch {
                     val resolved = repository.resolveAndBindRoute(host)
                     if (resolved == ConnectionKind.HOME_LAN || resolved == ConnectionKind.DIRECT_WIFI) {
-                        currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = false)
-                        currentApiClient = repository.buildApiClient(host, awayMode = false)
+                        val (okHttp, api) = repository.buildClientPair(host, resolved, awayMode = false)
+                        currentOkHttp = okHttp
+                        currentApiClient = api
                         _uiState.update {
                             it.copy(
                                 connectionKind = resolved,
@@ -116,6 +117,12 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                         refreshLibrary()
                     }
                 }
+            }
+        }
+        wifiManager.onWifiLost = {
+            val host = _uiState.value.activeHost
+            if (host != null && host.relay != null && _uiState.value.connectionKind != ConnectionKind.DIRECT_WIFI) {
+                refreshLibrary()
             }
         }
         wifiManager.startMonitoring()
@@ -157,10 +164,6 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
             val budget = repository.getCacheBudgetGb()
             val awayMode = repository.getAwayMode()
             _uiState.update { it.copy(cacheBudgetGb = budget, awayMode = awayMode) }
-            _uiState.value.activeHost?.let { host ->
-                currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = awayMode)
-                currentApiClient = repository.buildApiClient(host, awayMode = awayMode)
-            }
         }
 
         viewModelScope.launch {
@@ -229,9 +232,14 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
 
     private fun bindToHost(host: PairedHost) {
         activeHostJob?.cancel()
-        val awayMode = _uiState.value.awayMode
-        currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = awayMode)
-        currentApiClient = repository.buildApiClient(host, awayMode = awayMode)
+        val initialRoute = if (!wifiManager.isWifiConnected() && host.relay != null) {
+            ConnectionKind.REMOTE
+        } else {
+            ConnectionKind.HOME_LAN
+        }
+        val (okHttp, api) = repository.buildClientPair(host, initialRoute, awayMode = _uiState.value.awayMode)
+        currentOkHttp = okHttp
+        currentApiClient = api
 
         activeHostJob = viewModelScope.launch {
             launch {
@@ -412,13 +420,15 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                 when (resolved) {
                     ConnectionKind.REMOTE -> {
                         if (effectiveHost.relay != null) {
-                            currentApiClient = repository.buildRelayApiClient(effectiveHost)
-                            currentOkHttp = repository.buildRelayOkHttpClient(effectiveHost)
+                            val (okHttp, api) = repository.buildClientPair(effectiveHost, ConnectionKind.REMOTE)
+                            currentOkHttp = okHttp
+                            currentApiClient = api
                         }
                     }
                     ConnectionKind.HOME_LAN, ConnectionKind.DIRECT_WIFI -> {
-                        currentOkHttp = repository.buildPinnedOkHttpClient(effectiveHost, awayMode = false)
-                        currentApiClient = repository.buildApiClient(effectiveHost, awayMode = false)
+                        val (okHttp, api) = repository.buildClientPair(effectiveHost, resolved, awayMode = false)
+                        currentOkHttp = okHttp
+                        currentApiClient = api
                     }
                     ConnectionKind.OFFLINE -> Unit
                 }
@@ -948,9 +958,9 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                     )
                 }
                 _uiState.value.activeHost?.let { host ->
-                    val awayMode = _uiState.value.awayMode
-                    currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = awayMode)
-                    currentApiClient = repository.buildApiClient(host, awayMode = awayMode)
+                    val (okHttp, api) = repository.buildClientPair(host, ConnectionKind.DIRECT_WIFI, awayMode = false)
+                    currentOkHttp = okHttp
+                    currentApiClient = api
                     refreshLibrary()
                 }
             }.onFailure { err ->

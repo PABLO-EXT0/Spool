@@ -59,6 +59,7 @@ class LocalWifiManager(context: Context) {
     private var directWifiCallback: ConnectivityManager.NetworkCallback? = null
 
     var onWifiAvailable: (() -> Unit)? = null
+    var onWifiLost: (() -> Unit)? = null
 
     fun startMonitoring() {
         if (wifiCallback != null) return
@@ -76,6 +77,7 @@ class LocalWifiManager(context: Context) {
                 if (wifiNetwork == network) {
                     wifiNetwork = null
                     refreshConnectionKind()
+                    onWifiLost?.invoke()
                 }
             }
         }

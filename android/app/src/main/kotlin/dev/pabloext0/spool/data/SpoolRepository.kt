@@ -167,6 +167,55 @@ class SpoolRepository(
         return client
     }
 
+    fun buildClientPair(
+        host: PairedHost,
+        route: ConnectionKind,
+        awayMode: Boolean = false,
+    ): Pair<OkHttpClient, SpoolApiClient> {
+        if (route == ConnectionKind.REMOTE && host.relay != null) {
+            val okHttp = buildRelayOkHttpClient(host)
+            val api = SpoolApiClient(
+                host = host.address,
+                port = host.port,
+                client = okHttp,
+                bearerToken = host.bearerToken,
+                allowAwayHost = true,
+            )
+            return okHttp to api
+        }
+        val okHttp = buildPinnedOkHttpClient(host, awayMode = awayMode)
+        val targetHost = if (awayMode) {
+            host.awayAddress?.takeIf { it.isNotBlank() } ?: host.address
+        } else {
+            host.address
+        }
+        val targetPort = if (awayMode) host.awayPort else host.port
+        val api = SpoolApiClient(
+            host = targetHost,
+            port = targetPort,
+            client = okHttp,
+            bearerToken = host.bearerToken,
+            allowAwayHost = awayMode,
+        )
+        return okHttp to api
+    }
+
+    private suspend fun buildActiveClientPair(host: PairedHost): Pair<OkHttpClient, SpoolApiClient> {
+        val effectiveHost = db.hostDao().getById(host.hostId)?.toModel() ?: host
+        if (lastConnectionKind == ConnectionKind.REMOTE && effectiveHost.relay != null) {
+            val existingOkHttp = activeOkHttpRef.get()
+            val api = SpoolApiClient(
+                host = effectiveHost.address,
+                port = effectiveHost.port,
+                client = existingOkHttp,
+                bearerToken = effectiveHost.bearerToken,
+                allowAwayHost = true,
+            )
+            return existingOkHttp to api
+        }
+        return buildClientPair(effectiveHost, lastConnectionKind, awayMode = getAwayMode())
+    }
+
     fun buildRelayApiClient(host: PairedHost): SpoolApiClient {
         val okHttp = buildRelayOkHttpClient(host)
         return SpoolApiClient(
@@ -269,12 +318,20 @@ class SpoolRepository(
                 }
             }
 
-            response.relay?.let { relay ->
+            val relay = response.relay
+            if (relay != null) {
                 db.hostDao().updateRelayConfig(
                     hostId = effectiveHost.hostId,
                     relayHost = relay.host,
                     relayPort = relay.port,
                     relayPhoneKey = relay.phoneKey,
+                )
+            } else if (route != ConnectionKind.REMOTE) {
+                db.hostDao().updateRelayConfig(
+                    hostId = effectiveHost.hostId,
+                    relayHost = null,
+                    relayPort = null,
+                    relayPhoneKey = null,
                 )
             }
 
@@ -416,7 +473,8 @@ class SpoolRepository(
             val next = !current.favorite
             db.videoDao().updateFavorite(host.hostId, videoId, next)
             runCatching {
-                buildApiClient(host, awayMode = getAwayMode()).updateVideoState(
+                val (_, api) = buildActiveClientPair(host)
+                api.updateVideoState(
                     videoId = videoId,
                     update = UpdateVideoStateRequest(favorite = next),
                 )
@@ -430,7 +488,8 @@ class SpoolRepository(
             val clamped = positionMs.coerceAtLeast(0L)
             db.videoDao().updateResume(host.hostId, videoId, clamped, now)
             runCatching {
-                buildApiClient(host, awayMode = getAwayMode()).updateVideoState(
+                val (_, api) = buildActiveClientPair(host)
+                api.updateVideoState(
                     videoId = videoId,
                     update = UpdateVideoStateRequest(resumeMs = clamped, lastPlayedAt = now),
                 )
@@ -490,8 +549,7 @@ class SpoolRepository(
         }
         evictEntries(plan.toEvict)
 
-        val api = buildApiClient(host, awayMode = getAwayMode())
-        val okHttp = activeOkHttpRef.get()
+        val (okHttp, api) = buildActiveClientPair(host)
         val request = Request.Builder()
             .url(api.streamUrl(video.videoId))
             .header("Authorization", "Bearer ${host.bearerToken}")
