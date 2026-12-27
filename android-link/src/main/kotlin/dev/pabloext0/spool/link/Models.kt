@@ -10,11 +10,57 @@ const val MDNS_SERVICE_TYPE: String = "_spool._tcp.local."
 enum class ConnectionKind(val wireValue: String) {
     HOME_LAN("home_lan"),
     DIRECT_WIFI("direct_wifi"),
+    REMOTE("remote"),
     OFFLINE("offline");
 
     companion object {
         fun fromWire(value: String): ConnectionKind =
             entries.firstOrNull { it.wireValue == value } ?: OFFLINE
+    }
+}
+
+data class RelayConfig(
+    val host: String,
+    val port: Int,
+    val phoneKey: String,
+) {
+    override fun toString(): String = "RelayConfig($host:$port)"
+
+    fun endpoint(): String {
+        val unwrapped = host.removePrefix("[").removeSuffix("]")
+        return if (unwrapped.contains(':')) "[$unwrapped]:$port" else "$unwrapped:$port"
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("host", host)
+        .put("port", port)
+        .put("phone_key", phoneKey)
+
+    companion object {
+        const val DEFAULT_PORT: Int = 47_821
+        private val HEX_KEY_REGEX = Regex("^[0-9a-f]{64}$")
+
+        fun of(host: String, port: Int, phoneKey: String): RelayConfig? {
+            val trimmedHost = host.trim()
+            if (trimmedHost.isEmpty() || trimmedHost.length > 253) return null
+            if (trimmedHost.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
+            if (port !in 1..65535) return null
+            val normalizedKey = phoneKey.trim().lowercase()
+            if (!HEX_KEY_REGEX.matches(normalizedKey)) return null
+            return RelayConfig(host = trimmedHost, port = port, phoneKey = normalizedKey)
+        }
+
+        fun fromJson(json: JSONObject): RelayConfig {
+            val host = json.getString("host")
+            val port = json.optNullableInt("port") ?: DEFAULT_PORT
+            val key = when {
+                json.has("phone_key") && !json.isNull("phone_key") -> json.getString("phone_key")
+                json.has("phoneKey") && !json.isNull("phoneKey") -> json.getString("phoneKey")
+                else -> throw IllegalArgumentException("RelayConfig missing phone_key")
+            }
+            return of(host, port, key)
+                ?: throw IllegalArgumentException("Invalid RelayConfig: host=$host port=$port")
+        }
     }
 }
 
@@ -205,6 +251,7 @@ data class PairClaimResponse(
     val bearerToken: String,
     val certFingerprintSha256: String,
     val protocolVersion: Int,
+    val relay: RelayConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("device_id", deviceId)
@@ -213,6 +260,7 @@ data class PairClaimResponse(
         .put("bearer_token", bearerToken)
         .put("cert_fingerprint_sha256", certFingerprintSha256)
         .put("protocol_version", protocolVersion)
+        .putNullable("relay", relay?.toJson())
 
     companion object {
         fun fromJson(json: JSONObject): PairClaimResponse = PairClaimResponse(
@@ -222,6 +270,7 @@ data class PairClaimResponse(
             bearerToken = json.getString("bearer_token"),
             certFingerprintSha256 = json.getString("cert_fingerprint_sha256"),
             protocolVersion = json.getInt("protocol_version"),
+            relay = json.optNullableRelay("relay"),
         )
     }
 }
@@ -242,12 +291,14 @@ data class LibrarySyncResponse(
     val roots: List<MediaRoot>,
     val videos: List<VideoRecord>,
     val totalMatching: Long,
+    val relay: RelayConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("server_time", serverTime)
         .put("roots", JSONArray(roots.map { it.toJson() }))
         .put("videos", JSONArray(videos.map { it.toJson() }))
         .put("total_matching", totalMatching)
+        .putNullable("relay", relay?.toJson())
 
     companion object {
         fun fromJson(json: JSONObject): LibrarySyncResponse {
@@ -258,6 +309,7 @@ data class LibrarySyncResponse(
                 roots = List(rootsArr.length()) { i -> MediaRoot.fromJson(rootsArr.getJSONObject(i)) },
                 videos = List(videosArr.length()) { i -> VideoRecord.fromJson(videosArr.getJSONObject(i)) },
                 totalMatching = json.getLong("total_matching"),
+                relay = json.optNullableRelay("relay"),
             )
         }
     }
@@ -455,6 +507,7 @@ data class PairedHost(
     val manualAddress: String? = null,
     val awayAddress: String? = null,
     val awayPort: Int = DEFAULT_HTTPS_PORT,
+    val relay: RelayConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("host_id", hostId)
@@ -468,6 +521,7 @@ data class PairedHost(
         .putNullable("manual_address", manualAddress)
         .putNullable("away_address", awayAddress)
         .put("away_port", awayPort)
+        .putNullable("relay", relay?.toJson())
 
     companion object {
         fun fromJson(json: JSONObject): PairedHost = PairedHost(
@@ -482,6 +536,7 @@ data class PairedHost(
             manualAddress = json.optNullableString("manual_address"),
             awayAddress = json.optNullableString("away_address"),
             awayPort = json.optNullableInt("away_port") ?: DEFAULT_HTTPS_PORT,
+            relay = json.optNullableRelay("relay"),
         )
     }
 }
@@ -500,3 +555,6 @@ private fun JSONObject.optNullableInt(key: String): Int? =
 
 private fun JSONObject.optNullableBoolean(key: String): Boolean? =
     if (!has(key) || isNull(key)) null else getBoolean(key)
+
+private fun JSONObject.optNullableRelay(key: String): RelayConfig? =
+    if (!has(key) || isNull(key)) null else RelayConfig.fromJson(getJSONObject(key))

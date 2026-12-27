@@ -780,12 +780,12 @@ impl LibraryDb {
         Ok(out)
     }
 
-    /// Return `(total_videos, total_bytes)` across all indexed roots.
+    /// Return `(total_videos, total_bytes)` across all non-missing indexed entries.
     pub fn totals(&self) -> SpoolResult<(u64, u64)> {
         let conn = self.lock()?;
         let (count, bytes): (i64, i64) = conn
             .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(file_size), 0) FROM videos",
+                "SELECT COUNT(*), COALESCE(SUM(file_size), 0) FROM videos WHERE availability != 'missing'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

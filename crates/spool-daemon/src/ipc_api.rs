@@ -18,7 +18,10 @@ use spool_net::{disable_direct_wifi, enable_direct_wifi};
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
-use crate::state::{install_systemd_service, uninstall_systemd_service, DaemonState};
+use crate::relay_client::RelayConfig;
+use crate::state::{
+    enable_user_linger, install_systemd_service, uninstall_systemd_service, DaemonState,
+};
 
 /// Build the Axum router for the local control IPC API.
 pub fn router(state: DaemonState) -> Router {
@@ -31,6 +34,9 @@ pub fn router(state: DaemonState) -> Router {
         .route("/ipc/pair/cancel", post(pair_cancel))
         .route("/ipc/devices/revoke", post(revoke_device))
         .route("/ipc/autostart", post(set_autostart))
+        .route("/ipc/linger", post(enable_linger))
+        .route("/ipc/relay/config", post(set_relay_config))
+        .route("/ipc/relay/remove", post(remove_relay_config))
         .route("/ipc/direct-wifi", post(set_direct_wifi))
         .route("/ipc/logs", get(get_logs))
         .with_state(state)
@@ -343,6 +349,58 @@ async fn set_direct_wifi(
         }
         Err(err) => spool_error_response(err),
     }
+}
+
+async fn enable_linger() -> Response {
+    match enable_user_linger() {
+        Ok(()) => Json(json!({ "linger_enabled": true })).into_response(),
+        Err(err) => spool_error_response(err),
+    }
+}
+
+async fn set_relay_config(
+    State(state): State<DaemonState>,
+    Json(req): Json<RelayConfig>,
+) -> Response {
+    if let Err(err) = req.save(&state.paths.data_dir) {
+        return spool_error_response(err);
+    }
+
+    {
+        let mut guard = state
+            .relay_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.configured = true;
+        guard.connected = false;
+        guard.host = Some(req.host.trim().to_string());
+        guard.port = Some(req.port);
+        guard.last_error = None;
+    }
+
+    state.relay_reload_notify.notify_one();
+    Json(state.relay_status_snapshot()).into_response()
+}
+
+async fn remove_relay_config(State(state): State<DaemonState>) -> Response {
+    if let Err(err) = RelayConfig::remove(&state.paths.data_dir) {
+        return spool_error_response(err);
+    }
+
+    {
+        let mut guard = state
+            .relay_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.configured = false;
+        guard.connected = false;
+        guard.host = None;
+        guard.port = None;
+        guard.last_error = None;
+    }
+
+    state.relay_reload_notify.notify_one();
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn get_logs(State(state): State<DaemonState>) -> Response {

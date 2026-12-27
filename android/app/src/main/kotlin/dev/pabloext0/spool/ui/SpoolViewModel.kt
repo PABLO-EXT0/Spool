@@ -24,6 +24,7 @@ import dev.pabloext0.spool.link.AndroidUpdateInfo
 import dev.pabloext0.spool.link.ConnectionKind
 import dev.pabloext0.spool.link.MediaRoot
 import dev.pabloext0.spool.link.PairedHost
+import dev.pabloext0.spool.link.RelayAwayException
 import dev.pabloext0.spool.link.SpoolApiClient
 import dev.pabloext0.spool.link.VideoAvailability
 import dev.pabloext0.spool.link.downloadAndVerifyApk
@@ -97,7 +98,43 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
     private var backgroundedAtElapsedMs: Long? = null
 
     init {
+        wifiManager.onWifiAvailable = {
+            val host = _uiState.value.activeHost
+            if (host != null && (_uiState.value.connectionKind == ConnectionKind.REMOTE || _uiState.value.connectionKind == ConnectionKind.OFFLINE)) {
+                viewModelScope.launch {
+                    val resolved = repository.resolveAndBindRoute(host)
+                    if (resolved == ConnectionKind.HOME_LAN || resolved == ConnectionKind.DIRECT_WIFI) {
+                        currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = false)
+                        currentApiClient = repository.buildApiClient(host, awayMode = false)
+                        _uiState.update {
+                            it.copy(
+                                connectionKind = resolved,
+                                pcAsleepOrOffline = false,
+                                statusMessage = "Back on ${if (resolved == ConnectionKind.DIRECT_WIFI) "Direct Wi-Fi" else "Home Wi-Fi"} · ${host.hostName}",
+                            )
+                        }
+                        refreshLibrary()
+                    }
+                }
+            }
+        }
         wifiManager.startMonitoring()
+
+        viewModelScope.launch {
+            repository.remoteDataTracker.state.collectLatest { snap ->
+                _uiState.update {
+                    it.copy(
+                        remoteSessionBytes = snap.sessionBytes,
+                        remoteTodayBytes = snap.todayBytes,
+                        remoteMonthBytes = snap.monthBytes,
+                        warnOnCellular = snap.warnOnCellular,
+                        largeVideoWarnMb = snap.largeVideoWarnMb,
+                        dailyCapMb = snap.dailyCapMb,
+                        monthlyCapMb = snap.monthlyCapMb,
+                    )
+                }
+            }
+        }
 
         viewModelScope.launch {
             while (true) {
@@ -116,6 +153,7 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         }
 
         viewModelScope.launch {
+            runCatching { db.videoDao().deleteAllMissing() }
             val budget = repository.getCacheBudgetGb()
             val awayMode = repository.getAwayMode()
             _uiState.update { it.copy(cacheBudgetGb = budget, awayMode = awayMode) }
@@ -133,7 +171,13 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
 
         viewModelScope.launch {
             wifiManager.connectionKind.collectLatest { kind ->
-                _uiState.update { it.copy(connectionKind = kind) }
+                _uiState.update { state ->
+                    if (state.connectionKind == ConnectionKind.REMOTE && kind == ConnectionKind.OFFLINE) {
+                        state
+                    } else {
+                        state.copy(connectionKind = kind)
+                    }
+                }
             }
         }
 
@@ -226,7 +270,9 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         val rootOnlineMap = cachedRawRoots.associate { it.rootId to it.online }
         val authHeader = host?.bearerToken?.let { "Bearer $it" }
 
-        val allUiItems = cachedRawVideos.map { entity ->
+        val allUiItems = cachedRawVideos
+            .filter { it.availabilityEnum() != VideoAvailability.MISSING }
+            .map { entity ->
             val cache = cacheByVideoId[entity.videoId]
             UiVideoItem(
                 id = entity.videoId,
@@ -361,14 +407,26 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
             _uiState.update { it.copy(isSyncing = true, statusMessage = "Syncing with ${host.hostName}...") }
             val result = repository.syncHost(host)
             result.onSuccess { count ->
+                val resolved = repository.lastConnectionKind
+                val effectiveHost = _uiState.value.activeHost ?: host
+                when (resolved) {
+                    ConnectionKind.REMOTE -> {
+                        if (effectiveHost.relay != null) {
+                            currentApiClient = repository.buildRelayApiClient(effectiveHost)
+                            currentOkHttp = repository.buildRelayOkHttpClient(effectiveHost)
+                        }
+                    }
+                    ConnectionKind.HOME_LAN, ConnectionKind.DIRECT_WIFI -> {
+                        currentOkHttp = repository.buildPinnedOkHttpClient(effectiveHost, awayMode = false)
+                        currentApiClient = repository.buildApiClient(effectiveHost, awayMode = false)
+                    }
+                    ConnectionKind.OFFLINE -> Unit
+                }
                 _uiState.update {
                     it.copy(
                         isSyncing = false,
-                        connectionKind = if (wifiManager.connectionKind.value == ConnectionKind.DIRECT_WIFI) {
-                            ConnectionKind.DIRECT_WIFI
-                        } else {
-                            ConnectionKind.HOME_LAN
-                        },
+                        connectionKind = resolved,
+                        pcAsleepOrOffline = false,
                         statusMessage = if (count > 0) {
                             "Synced $count updates from ${host.hostName}"
                         } else {
@@ -376,12 +434,19 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                         },
                     )
                 }
+                rebuildDerivedState()
             }.onFailure { err ->
+                val isAway = err is RelayAwayException
                 _uiState.update {
                     it.copy(
                         isSyncing = false,
                         connectionKind = ConnectionKind.OFFLINE,
-                        statusMessage = "Offline — ${err.message ?: "host unreachable"}",
+                        pcAsleepOrOffline = isAway,
+                        statusMessage = if (isAway) {
+                            "Your PC is offline or asleep"
+                        } else {
+                            "Offline — ${err.message ?: "host unreachable"}"
+                        },
                     )
                 }
             }
@@ -466,6 +531,26 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
             ?: _uiState.value.continueWatching.firstOrNull { it.id == videoId }
             ?: _uiState.value.pinnedVideos.firstOrNull { it.id == videoId }
             ?: return
+        val isRemoteOnCellular = _uiState.value.connectionKind == ConnectionKind.REMOTE &&
+            wifiManager.isOnCellular() &&
+            !item.pinned &&
+            !item.cached
+        if (isRemoteOnCellular) {
+            val reason = repository.remoteDataTracker.checkCellularPlaybackAllowed(item.fileSize, true)
+            if (reason != null) {
+                _uiState.update {
+                    it.copy(
+                        pendingCellularVideo = item,
+                        cellularPromptReason = reason,
+                    )
+                }
+                return
+            }
+        }
+        playVideoNow(item)
+    }
+
+    private fun playVideoNow(item: UiVideoItem) {
         val host = _uiState.value.activeHost
         if (host != null && item.cached) {
             viewModelScope.launch {
@@ -473,6 +558,41 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
             }
         }
         playerController.play(item, currentApiClient, currentOkHttp)
+    }
+
+    override fun confirmCellularPlayback() {
+        val item = _uiState.value.pendingCellularVideo ?: return
+        _uiState.update {
+            it.copy(
+                pendingCellularVideo = null,
+                cellularPromptReason = null,
+            )
+        }
+        playVideoNow(item)
+    }
+
+    override fun dismissCellularPrompt() {
+        _uiState.update {
+            it.copy(
+                pendingCellularVideo = null,
+                cellularPromptReason = null,
+            )
+        }
+    }
+
+    override fun updateCellularSafeguards(
+        warnOnCellular: Boolean,
+        largeVideoWarnMb: Int,
+        dailyCapMb: Int,
+        monthlyCapMb: Int,
+    ) {
+        repository.remoteDataTracker.updateSafeguards(
+            warnOnCellular = warnOnCellular,
+            largeVideoWarnMb = largeVideoWarnMb,
+            dailyCapMb = dailyCapMb,
+            monthlyCapMb = monthlyCapMb,
+        )
+        _uiState.update { it.copy(notice = "Saved mobile data preferences") }
     }
 
     override fun closePlayer() {
@@ -1132,7 +1252,7 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         backgroundedAtElapsedMs = null
         if (_uiState.value.appLockEnabled &&
             bgAt != null &&
-            (android.os.SystemClock.elapsedRealtime() - bgAt) >= 120_000L
+            (android.os.SystemClock.elapsedRealtime() - bgAt) >= 60_000L
         ) {
             lockApp()
         } else if (_uiState.value.appLockState != AppLockState.LOCKED) {

@@ -18,6 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.pabloext0.spool.link.DEFAULT_HTTPS_PORT
 import dev.pabloext0.spool.link.MediaRoot
 import dev.pabloext0.spool.link.PairedHost
+import dev.pabloext0.spool.link.RelayConfig
 import dev.pabloext0.spool.link.VideoAvailability
 import dev.pabloext0.spool.link.VideoRecord
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +36,9 @@ data class HostEntity(
     val manualAddress: String? = null,
     val awayAddress: String? = null,
     val awayPort: Int = DEFAULT_HTTPS_PORT,
+    val relayHost: String? = null,
+    val relayPort: Int? = null,
+    val relayPhoneKey: String? = null,
     val lastSyncedAt: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -50,6 +54,11 @@ data class HostEntity(
         manualAddress = manualAddress,
         awayAddress = awayAddress,
         awayPort = awayPort,
+        relay = if (relayHost != null && relayPort != null && relayPhoneKey != null) {
+            RelayConfig.of(relayHost, relayPort, relayPhoneKey)
+        } else {
+            null
+        },
     )
 
     companion object {
@@ -65,6 +74,9 @@ data class HostEntity(
             manualAddress = host.manualAddress,
             awayAddress = host.awayAddress,
             awayPort = host.awayPort,
+            relayHost = host.relay?.host,
+            relayPort = host.relay?.port,
+            relayPhoneKey = host.relay?.phoneKey,
             lastSyncedAt = lastSyncedAt,
             updatedAt = System.currentTimeMillis(),
         )
@@ -245,6 +257,15 @@ interface HostDao {
         now: Long = System.currentTimeMillis(),
     )
 
+    @Query("UPDATE hosts SET relayHost = :relayHost, relayPort = :relayPort, relayPhoneKey = :relayPhoneKey, updatedAt = :now WHERE hostId = :hostId")
+    suspend fun updateRelayConfig(
+        hostId: String,
+        relayHost: String?,
+        relayPort: Int?,
+        relayPhoneKey: String?,
+        now: Long = System.currentTimeMillis(),
+    )
+
     @Query("DELETE FROM hosts WHERE hostId = :hostId")
     suspend fun deleteById(hostId: String)
 }
@@ -302,6 +323,15 @@ interface VideoDao {
 
     @Query("DELETE FROM videos WHERE hostId = :hostId")
     suspend fun deleteForHost(hostId: String)
+
+    @Query("DELETE FROM videos WHERE rowKey IN (:rowKeys)")
+    suspend fun deleteByRowKeys(rowKeys: List<String>)
+
+    @Query("DELETE FROM videos WHERE hostId = :hostId AND availability = 'missing'")
+    suspend fun deleteMissingForHost(hostId: String)
+
+    @Query("DELETE FROM videos WHERE availability = 'missing'")
+    suspend fun deleteAllMissing()
 }
 
 @Dao
@@ -352,7 +382,7 @@ interface AppPrefDao {
         CacheEntryEntity::class,
         AppPrefEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class SpoolDatabase : RoomDatabase() {
@@ -371,8 +401,17 @@ abstract class SpoolDatabase : RoomDatabase() {
     ) {
         mediaRootDao().replaceForHost(hostId, roots)
         if (videos.isNotEmpty()) {
-            videoDao().upsertAll(videos)
+            val (missing, present) = videos.partition { it.availabilityEnum() == VideoAvailability.MISSING }
+            if (present.isNotEmpty()) {
+                videoDao().upsertAll(present)
+            }
+            if (missing.isNotEmpty()) {
+                missing.map { it.rowKey }.chunked(500).forEach { chunk ->
+                    videoDao().deleteByRowKeys(chunk)
+                }
+            }
         }
+        videoDao().deleteMissingForHost(hostId)
         hostDao().updateLastSynced(hostId, serverTime)
     }
 
@@ -393,6 +432,14 @@ abstract class SpoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE hosts ADD COLUMN relayHost TEXT")
+                db.execSQL("ALTER TABLE hosts ADD COLUMN relayPort INTEGER")
+                db.execSQL("ALTER TABLE hosts ADD COLUMN relayPhoneKey TEXT")
+            }
+        }
+
         @Volatile
         private var instance: SpoolDatabase? = null
 
@@ -403,7 +450,7 @@ abstract class SpoolDatabase : RoomDatabase() {
                     SpoolDatabase::class.java,
                     "spool.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

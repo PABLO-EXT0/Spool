@@ -373,6 +373,7 @@ impl AuthStore {
             bearer_token,
             cert_fingerprint_sha256: self.cert_fingerprint_sha256.clone(),
             protocol_version: PROTOCOL_VERSION,
+            relay: None,
         })
     }
 

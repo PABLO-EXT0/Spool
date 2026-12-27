@@ -14,6 +14,7 @@ spool-index.workspace = true
 spool-auth.workspace = true
 spool-media.workspace = true
 spool-net.workspace = true
+spool-relay.workspace = true
 tokio.workspace = true
 axum.workspace = true
 tower.workspace = true

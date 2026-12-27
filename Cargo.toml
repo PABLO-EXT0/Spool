@@ -7,11 +7,12 @@ members = [
     "crates/spool-media",
     "crates/spool-net",
     "crates/spool-daemon",
+    "crates/spool-relay",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-only"
 authors = ["PABLO-EXT0"]
@@ -23,6 +24,7 @@ spool-index = { path = "crates/spool-index" }
 spool-auth = { path = "crates/spool-auth" }
 spool-media = { path = "crates/spool-media" }
 spool-net = { path = "crates/spool-net" }
+spool-relay = { path = "crates/spool-relay" }
 
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["macros"] }
@@ -44,6 +46,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
 sha2 = "0.10"
+hmac = "0.12"
+subtle = "2"
 base64 = "0.22"
 rand = "0.8"
 hex = "0.4"

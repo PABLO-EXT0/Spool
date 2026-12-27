@@ -74,6 +74,22 @@
       </div>
     </div>
 
+    <!-- Cold-Boot Service Banner -->
+    <div id="linger-banner" class="banner banner-linger" role="status" aria-live="polite" hidden>
+      <div class="banner-body banner-body-stack">
+        <div class="banner-title-line">
+          <span class="dot" aria-hidden="true"></span>
+          <span>Cold-Boot Service</span>
+        </div>
+        <div class="banner-notes">
+          Enable systemd user lingering so Spool starts automatically on cold boot before you log in (no UI/WebKit launched).
+        </div>
+      </div>
+      <div class="banner-actions">
+        <button id="btn-enable-linger" type="button" class="btn btn-primary btn-sm">Enable Cold-Boot</button>
+      </div>
+    </div>
+
     <!-- 4-Card KPI Strip -->
     <section class="kpi-strip" aria-label="Service overview">
       <article class="card kpi-card">
@@ -150,6 +166,84 @@
               <input id="toggle-direct-wifi" type="checkbox" role="switch" aria-label="Toggle Direct Wi-Fi mode" disabled />
               <span class="switch-track" aria-hidden="true"></span>
             </label>
+          </div>
+        </section>
+
+        <!-- Remote Access (Self-Hosted Relay) -->
+        <section class="card" aria-labelledby="heading-relay">
+          <div class="card-header">
+            <h2 id="heading-relay" class="section-title">Remote Access (Self-Hosted Relay)</h2>
+            <span id="relay-status-pill" class="pill pill-muted mono" role="status" aria-live="polite">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="relay-status-text">Not configured</span>
+            </span>
+          </div>
+
+          <!-- Unconfigured: Install Flow -->
+          <div id="relay-unconfigured" class="relay-section">
+            <div class="relay-servers-block">
+              <div class="field-label">Underpass VPS</div>
+              <div id="relay-server-chips" class="relay-chips">
+                <button id="btn-relay-custom" type="button" class="server-chip is-selected">Custom server…</button>
+              </div>
+            </div>
+
+            <div id="relay-custom-host-row" class="field-group">
+              <label for="relay-host" class="field-label">Server Host / IP</label>
+              <input id="relay-host" type="text" class="text-input mono" placeholder="vps.example.com" autocomplete="off" spellcheck="false" />
+            </div>
+
+            <div class="field-row">
+              <div class="field-group field-flex">
+                <label for="relay-user" class="field-label">SSH User</label>
+                <input id="relay-user" type="text" class="text-input mono" value="root" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field-group field-port">
+                <label for="relay-port" class="field-label">SSH Port</label>
+                <input id="relay-port" type="number" class="text-input mono tabular" value="22" min="1" max="65535" />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="relay-password" class="field-label">SSH Password (optional, one-time)</label>
+              <input id="relay-password" type="password" class="text-input" placeholder="Leave blank to use SSH keys/agent" autocomplete="new-password" />
+              <div class="field-note">SSH keys/agent tried first. Passwords are used once in memory and never stored.</div>
+            </div>
+
+            <div id="relay-install-error" class="inline-error mono" hidden></div>
+
+            <div class="relay-actions">
+              <button id="btn-relay-install" type="button" class="btn btn-primary btn-sm" disabled>Install Spool Relay</button>
+              <div class="field-note">Installs isolated spool-relay (port 47821) — does not touch Backseat or Underpass.</div>
+            </div>
+          </div>
+
+          <!-- Configured: Live Status -->
+          <div id="relay-configured" class="relay-section" hidden>
+            <div class="inset-box relay-status-box">
+              <div class="relay-stat-line">
+                <span class="relay-stat-label">Endpoint</span>
+                <span id="relay-endpoint" class="relay-stat-value mono tabular">—</span>
+              </div>
+              <div class="relay-stat-line">
+                <span class="relay-stat-label">State</span>
+                <span id="relay-state-text" class="relay-stat-value">Reconnecting</span>
+              </div>
+              <div class="relay-stat-line">
+                <span class="relay-stat-label">Inspected</span>
+                <span class="relay-stat-value mono tabular">0 B (blind)</span>
+              </div>
+              <div class="relay-stat-line">
+                <span class="relay-stat-label">Relayed</span>
+                <span id="relay-bytes" class="relay-stat-value mono tabular">0 B</span>
+              </div>
+            </div>
+
+            <div id="relay-last-error" class="inline-error mono" hidden></div>
+
+            <div class="relay-configured-footer">
+              <button id="btn-relay-remove" type="button" class="btn btn-danger-ghost btn-sm" disabled>Remove Relay</button>
+            </div>
           </div>
         </section>
 

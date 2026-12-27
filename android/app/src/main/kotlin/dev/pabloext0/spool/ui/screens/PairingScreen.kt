@@ -33,6 +33,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +64,7 @@ import dev.pabloext0.spool.ui.SpoolActions
 import dev.pabloext0.spool.ui.SpoolUiState
 import dev.pabloext0.spool.ui.theme.CinemaColors
 import dev.pabloext0.spool.ui.theme.TabularMono
+import dev.pabloext0.spool.ui.theme.formatBytes
 import kotlinx.coroutines.launch
 
 @Composable
@@ -472,6 +475,202 @@ fun PairingScreen(
                     onSwitch = { actions.switchHost(host.hostId) },
                     onRemove = { actions.removeHost(host.hostId) },
                 )
+            }
+        }
+
+        // Remote Access & Mobile Data Card
+        item(key = "remote_data_card") {
+            val relay = uiState.activeHost?.relay
+            var warnEnabled by rememberSaveable(uiState.warnOnCellular) {
+                mutableStateOf(uiState.warnOnCellular)
+            }
+            var warnMbText by rememberSaveable(uiState.largeVideoWarnMb) {
+                mutableStateOf(uiState.largeVideoWarnMb.toString())
+            }
+            var dailyCapText by rememberSaveable(uiState.dailyCapMb) {
+                mutableStateOf(uiState.dailyCapMb.toString())
+            }
+            var monthlyCapText by rememberSaveable(uiState.monthlyCapMb) {
+                mutableStateOf(uiState.monthlyCapMb.toString())
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CinemaColors.Card)
+                    .border(1.dp, CinemaColors.Border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = CinemaColors.Gold,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Remote Access & Mobile Data",
+                        color = CinemaColors.Text,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CinemaColors.Inset)
+                        .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = if (relay != null) {
+                            "Configured: ${relay.host}:${relay.port} (blind encrypted relay)"
+                        } else {
+                            "Not configured on PC"
+                        },
+                        color = if (relay != null) CinemaColors.Emerald else CinemaColors.Muted,
+                        fontSize = 11.sp,
+                        style = TabularMono,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CinemaColors.Inset)
+                            .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Remote Today",
+                            color = CinemaColors.Muted,
+                            fontSize = 10.sp,
+                        )
+                        Text(
+                            text = formatBytes(uiState.remoteTodayBytes),
+                            color = CinemaColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TabularMono,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CinemaColors.Inset)
+                            .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "This Month",
+                            color = CinemaColors.Muted,
+                            fontSize = 10.sp,
+                        )
+                        Text(
+                            text = formatBytes(uiState.remoteMonthBytes),
+                            color = CinemaColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TabularMono,
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Optional mobile-data safeguards (disabled by default). Never restricts local Wi-Fi.",
+                    color = CinemaColors.Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Warn on large cellular videos",
+                        color = CinemaColors.Text,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = warnEnabled,
+                        onCheckedChange = { warnEnabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CinemaColors.GoldInk,
+                            checkedTrackColor = CinemaColors.Gold,
+                            uncheckedThumbColor = CinemaColors.Muted,
+                            uncheckedTrackColor = CinemaColors.Inset,
+                        ),
+                    )
+                }
+
+                CinemaTextField(
+                    value = warnMbText,
+                    onValueChange = { warnMbText = it },
+                    label = "Warn threshold (MB, default 100)",
+                    keyboardType = KeyboardType.Number,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CinemaTextField(
+                        value = dailyCapText,
+                        onValueChange = { dailyCapText = it },
+                        label = "Daily cap MB (0 = off)",
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CinemaTextField(
+                        value = monthlyCapText,
+                        onValueChange = { monthlyCapText = it },
+                        label = "Monthly cap MB (0 = off)",
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        actions.updateCellularSafeguards(
+                            warnOnCellular = warnEnabled,
+                            largeVideoWarnMb = warnMbText.trim().toIntOrNull() ?: 100,
+                            dailyCapMb = dailyCapText.trim().toIntOrNull() ?: 0,
+                            monthlyCapMb = monthlyCapText.trim().toIntOrNull() ?: 0,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, CinemaColors.Border),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = CinemaColors.Inset,
+                        contentColor = CinemaColors.Gold,
+                    ),
+                ) {
+                    Text(
+                        text = "Save",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 

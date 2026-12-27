@@ -17,6 +17,11 @@
     lastError: null,
     checkingUpdates: false,
     installingUpdate: false,
+    underpassServers: [],
+    selectedServerHost: null,
+    relayBusy: false,
+    relayInstallError: null,
+    enablingLinger: false,
   };
 
   // --- DOM Helpers ---
@@ -185,10 +190,21 @@
       'toggle-autostart',
       'toggle-direct-wifi',
       'btn-refresh-logs',
+      'btn-relay-install',
+      'btn-relay-remove',
+      'btn-enable-linger',
     ];
     for (const id of ids) {
       const el = $(id);
-      if (el) el.disabled = !enabled;
+      if (el) {
+        if (id === 'btn-relay-install' || id === 'btn-relay-remove') {
+          el.disabled = !enabled || state.relayBusy;
+        } else if (id === 'btn-enable-linger') {
+          el.disabled = !enabled || state.enablingLinger;
+        } else {
+          el.disabled = !enabled;
+        }
+      }
     }
   }
 
@@ -477,13 +493,137 @@
       .join('');
   }
 
+  function renderLingerBanner(status) {
+    const banner = $('linger-banner');
+    const btn = $('btn-enable-linger');
+    if (!banner) return;
+
+    const show = Boolean(
+      state.connected && status && status.autostart_enabled && !status.linger_enabled
+    );
+    banner.hidden = !show;
+    if (btn) {
+      btn.disabled = !state.connected || state.enablingLinger;
+      btn.textContent = state.enablingLinger ? 'Enabling…' : 'Enable Cold-Boot';
+    }
+  }
+
+  function renderRelayServerChips() {
+    const container = $('relay-server-chips');
+    const customRow = $('relay-custom-host-row');
+    if (!container || !customRow) return;
+
+    const servers = Array.isArray(state.underpassServers) ? state.underpassServers : [];
+    const chipsHtml = servers
+      .map((srv) => {
+        const selected = state.selectedServerHost === srv.host;
+        const safeHost = escapeHtml(srv.host);
+        const safeName = escapeHtml(srv.name || srv.host);
+        const label = srv.name && srv.name !== srv.host ? `${safeName} · ${safeHost}` : safeHost;
+        return `<button type="button" class="server-chip ${selected ? 'is-selected' : ''}" data-action="select-relay-server" data-host="${safeHost}">${label}</button>`;
+      })
+      .join('');
+
+    const isCustom = state.selectedServerHost === null;
+    container.innerHTML = `${chipsHtml}<button id="btn-relay-custom" type="button" class="server-chip ${isCustom ? 'is-selected' : ''}" data-action="select-relay-custom">Custom server…</button>`;
+    customRow.hidden = !isCustom;
+  }
+
+  function renderRelay(status) {
+    const pill = $('relay-status-pill');
+    const pillText = $('relay-status-text');
+    const unconfigured = $('relay-unconfigured');
+    const configured = $('relay-configured');
+    const installBtn = $('btn-relay-install');
+    const removeBtn = $('btn-relay-remove');
+    const installErr = $('relay-install-error');
+    const lastErrEl = $('relay-last-error');
+
+    if (!pill || !pillText || !unconfigured || !configured) return;
+
+    const relay = (status && status.relay) || {};
+    const isConfigured = Boolean(relay.configured);
+
+    if (state.relayBusy) {
+      pill.className = 'pill pill-amber mono';
+      pillText.textContent = 'Connecting…';
+    } else if (!isConfigured) {
+      pill.className = 'pill pill-muted mono';
+      pillText.textContent = 'Not configured';
+    } else if (relay.connected) {
+      pill.className = 'pill pill-emerald mono';
+      pillText.textContent = relay.port ? `Connected · Port ${relay.port}` : 'Connected';
+    } else if (relay.last_error) {
+      pill.className = 'pill pill-rose mono';
+      pillText.textContent = 'Error';
+    } else {
+      pill.className = 'pill pill-amber mono';
+      pillText.textContent = 'Connecting…';
+    }
+
+    unconfigured.hidden = isConfigured;
+    configured.hidden = !isConfigured;
+
+    if (!isConfigured) {
+      renderRelayServerChips();
+      if (installErr) {
+        if (state.relayInstallError) {
+          installErr.textContent = state.relayInstallError;
+          installErr.hidden = false;
+        } else {
+          installErr.textContent = '';
+          installErr.hidden = true;
+        }
+      }
+      if (installBtn) {
+        installBtn.disabled = !state.connected || state.relayBusy;
+        installBtn.textContent = state.relayBusy ? 'Installing…' : 'Install Spool Relay';
+      }
+    } else {
+      const endpoint = relay.host
+        ? relay.port
+          ? `${relay.host}:${relay.port}`
+          : relay.host
+        : '—';
+      $('relay-endpoint').textContent = endpoint;
+
+      const stateTextEl = $('relay-state-text');
+      if (relay.connected) {
+        stateTextEl.textContent = 'Connected';
+        stateTextEl.className = 'relay-stat-value is-connected';
+      } else {
+        stateTextEl.textContent = 'Reconnecting';
+        stateTextEl.className = 'relay-stat-value is-reconnecting';
+      }
+
+      $('relay-bytes').textContent = formatBytes(relay.relayed_bytes);
+
+      if (lastErrEl) {
+        if (relay.last_error) {
+          lastErrEl.textContent = relay.last_error;
+          lastErrEl.hidden = false;
+        } else {
+          lastErrEl.textContent = '';
+          lastErrEl.hidden = true;
+        }
+      }
+
+      if (removeBtn) {
+        removeBtn.disabled = !state.connected || state.relayBusy;
+        removeBtn.textContent = state.relayBusy ? 'Removing…' : 'Remove Relay';
+      }
+    }
+  }
+
   function renderAll() {
     setControlsEnabled(state.connected);
     renderHeader(state.status);
     renderBanner();
+    renderLingerBanner(state.status);
     renderKpis(state.status);
     renderRoots(state.status);
     renderConnection(state.status);
+    renderRelay(state.status);
     renderDevices(state.status);
     renderLogs();
   }
@@ -767,6 +907,112 @@
     }
   }
 
+  async function loadUnderpassServers() {
+    if (!state.tauriAvailable) return;
+    try {
+      const servers = await invoke('list_underpass_servers');
+      state.underpassServers = Array.isArray(servers) ? servers : [];
+      if (state.underpassServers.length > 0 && state.selectedServerHost === null) {
+        state.selectedServerHost = state.underpassServers[0].host;
+      }
+      renderRelay(state.status);
+    } catch {
+      state.underpassServers = [];
+      renderRelay(state.status);
+    }
+  }
+
+  async function handleInstallRelay() {
+    if (state.relayBusy) return;
+    const hostInput = $('relay-host');
+    const userInput = $('relay-user');
+    const portInput = $('relay-port');
+    const passwordInput = $('relay-password');
+
+    const host = (state.selectedServerHost || (hostInput && hostInput.value) || '').trim();
+    const user = ((userInput && userInput.value) || 'root').trim() || 'root';
+    const port = Number.parseInt((portInput && portInput.value) || '22', 10);
+    const rawPassword = passwordInput ? passwordInput.value : '';
+    const password = rawPassword.length > 0 ? rawPassword : null;
+
+    if (!host) {
+      state.relayInstallError = 'Enter a server host or select an Underpass VPS.';
+      renderRelay(state.status);
+      return;
+    }
+    if (!Number.isFinite(port) || port < 1 || port > 65535) {
+      state.relayInstallError = 'SSH port must be between 1 and 65535.';
+      renderRelay(state.status);
+      return;
+    }
+
+    if (passwordInput) passwordInput.value = '';
+    state.relayBusy = true;
+    state.relayInstallError = null;
+    renderRelay(state.status);
+
+    try {
+      await invoke('install_remote_relay', { host, port, user, password });
+      showToast('Spool relay installed and configured.', 'success');
+      await fetchStatus();
+    } catch (err) {
+      const msg = formatError(err);
+      state.relayInstallError = msg;
+      showToast(`Relay install failed: ${msg}`, 'error');
+    } finally {
+      state.relayBusy = false;
+      renderRelay(state.status);
+    }
+  }
+
+  async function handleRemoveRelay() {
+    if (state.relayBusy) return;
+    const relay = (state.status && state.status.relay) || {};
+    const host = relay.host || null;
+    const userInput = $('relay-user');
+    const portInput = $('relay-port');
+    const passwordInput = $('relay-password');
+
+    const user = ((userInput && userInput.value) || 'root').trim() || 'root';
+    const parsedPort = Number.parseInt((portInput && portInput.value) || '22', 10);
+    const port = Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 22;
+    const rawPassword = passwordInput ? passwordInput.value : '';
+    const password = rawPassword.length > 0 ? rawPassword : null;
+
+    if (passwordInput) passwordInput.value = '';
+    state.relayBusy = true;
+    renderRelay(state.status);
+
+    try {
+      await invoke('remove_remote_relay', { host, port, user, password });
+      showToast('Relay removed.', 'success');
+      await fetchStatus();
+    } catch (err) {
+      showToast(`Relay removal notice: ${formatError(err)}`, 'error');
+      await fetchStatus();
+    } finally {
+      state.relayBusy = false;
+      renderRelay(state.status);
+    }
+  }
+
+  async function handleEnableBootLinger() {
+    if (state.enablingLinger) return;
+    state.enablingLinger = true;
+    renderLingerBanner(state.status);
+
+    try {
+      await invoke('enable_boot_linger');
+      showToast('Cold-boot lingering enabled.', 'success');
+      await fetchStatus();
+    } catch (err) {
+      showToast(`Could not enable cold-boot lingering: ${formatError(err)}`, 'error');
+    } finally {
+      state.enablingLinger = false;
+      renderLingerBanner(state.status);
+    }
+  }
+
   // --- Updates ---
 
   function showUpdateBanner(result) {
@@ -880,6 +1126,26 @@
     $('toggle-autostart').addEventListener('change', handleToggleAutostart);
     $('toggle-direct-wifi').addEventListener('change', handleToggleDirectWifi);
     $('btn-refresh-logs').addEventListener('click', refreshLogs);
+    $('btn-enable-linger').addEventListener('click', handleEnableBootLinger);
+    $('btn-relay-install').addEventListener('click', handleInstallRelay);
+    $('btn-relay-remove').addEventListener('click', handleRemoveRelay);
+
+    $('relay-server-chips').addEventListener('click', (event) => {
+      const btn = event.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.getAttribute('data-action');
+      if (action === 'select-relay-server') {
+        state.selectedServerHost = btn.getAttribute('data-host') || null;
+        state.relayInstallError = null;
+        renderRelay(state.status);
+      } else if (action === 'select-relay-custom') {
+        state.selectedServerHost = null;
+        state.relayInstallError = null;
+        renderRelay(state.status);
+        const hostInput = $('relay-host');
+        if (hostInput) hostInput.focus();
+      }
+    });
 
     $('logs-details').addEventListener('toggle', (event) => {
       if (event.target.open && state.connected) {
@@ -961,6 +1227,7 @@
     renderAll();
 
     if (state.tauriAvailable) {
+      loadUnderpassServers();
       fetchStatus().then(scheduleNextPoll);
     }
   }

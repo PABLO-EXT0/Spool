@@ -106,7 +106,6 @@ fun SpoolNavHost(
             backupConfirmed = false,
             playback = PlaybackState(),
             notice = null,
-            appLockEnabled = false,
             appLockHasDecoy = false,
             appLockState = AppLockState.UNLOCKED_DECOY,
         )

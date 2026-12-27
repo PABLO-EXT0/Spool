@@ -20,6 +20,8 @@ import dev.pabloext0.spool.ui.DiscoveredHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.SocketFactory
@@ -56,6 +58,8 @@ class LocalWifiManager(context: Context) {
     private var wifiCallback: ConnectivityManager.NetworkCallback? = null
     private var directWifiCallback: ConnectivityManager.NetworkCallback? = null
 
+    var onWifiAvailable: (() -> Unit)? = null
+
     fun startMonitoring() {
         if (wifiCallback != null) return
         val request = NetworkRequest.Builder()
@@ -65,6 +69,7 @@ class LocalWifiManager(context: Context) {
             override fun onAvailable(network: Network) {
                 wifiNetwork = network
                 refreshConnectionKind()
+                onWifiAvailable?.invoke()
             }
 
             override fun onLost(network: Network) {
@@ -116,6 +121,29 @@ class LocalWifiManager(context: Context) {
 
     fun isWifiConnected(): Boolean =
         directWifiNetwork != null || wifiNetwork != null || hasActiveWifiTransport()
+
+    fun isOnCellular(): Boolean = runCatching {
+        val active = connectivityManager.activeNetwork ?: return@runCatching false
+        val caps = connectivityManager.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(false)
+
+    fun probeTcpReachable(host: String, port: Int, timeoutMs: Int = 1_500): Boolean {
+        if (host.isBlank() || port !in 1..65535) return false
+        var socket: Socket? = null
+        return try {
+            val factory = activeSocketFactory(awayMode = false)
+            socket = factory?.createSocket() ?: Socket()
+            socket.connect(InetSocketAddress(host.trim(), port), timeoutMs.coerceAtLeast(250))
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { socket?.close() }
+        }
+    }
 
     private fun hasActiveWifiTransport(): Boolean = runCatching {
         val active = connectivityManager.activeNetwork ?: return@runCatching false

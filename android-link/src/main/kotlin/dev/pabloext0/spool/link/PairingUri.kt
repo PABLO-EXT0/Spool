@@ -13,16 +13,22 @@ data class PairingPayload(
     val port: Int,
     val certFingerprintSha256: String,
     val hostName: String,
+    val relay: RelayConfig? = null,
 ) {
     fun toUriString(): String {
         fun enc(v: String): String = URLEncoder.encode(v, StandardCharsets.UTF_8.name())
-        return "spool://pair?v=$version" +
+        val base = "spool://pair?v=$version" +
             "&token=${enc(token)}" +
             "&sas=${enc(sasCode)}" +
             "&host=${enc(host)}" +
             "&port=$port" +
             "&fp=${enc(certFingerprintSha256)}" +
             "&name=${enc(hostName)}"
+        return if (relay != null) {
+            base + "&relay=${enc(relay.endpoint())}&rk=${enc(relay.phoneKey)}"
+        } else {
+            base
+        }
     }
 }
 
@@ -78,6 +84,7 @@ object PairingUri {
         }
 
         val name = params["name"]?.trim().takeUnless { it.isNullOrEmpty() } ?: host
+        val relay = parseRelay(params)
 
         return PairingPayload(
             version = PROTOCOL_VERSION,
@@ -87,7 +94,38 @@ object PairingUri {
             port = port,
             certFingerprintSha256 = fp,
             hostName = name,
+            relay = relay,
         )
+    }
+
+    private fun parseRelay(params: Map<String, String>): RelayConfig? {
+        val rawRelay = params["relay"]?.trim()
+        val rawKey = params["rk"]?.trim()
+        if (rawRelay.isNullOrEmpty() && rawKey.isNullOrEmpty()) return null
+        require(!rawRelay.isNullOrEmpty() && !rawKey.isNullOrEmpty()) {
+            "Both 'relay' and 'rk' query parameters must be present when configuring a relay"
+        }
+
+        val (relayHost, relayPortStr) = if (rawRelay.startsWith("[")) {
+            val closeIdx = rawRelay.indexOf(']')
+            require(closeIdx > 1) { "Invalid IPv6 relay endpoint: $rawRelay" }
+            val host = rawRelay.substring(1, closeIdx)
+            val rest = rawRelay.substring(closeIdx + 1)
+            require(rest.startsWith(":")) { "Relay endpoint missing port: $rawRelay" }
+            host to rest.substring(1)
+        } else {
+            val colonIdx = rawRelay.lastIndexOf(':')
+            require(colonIdx > 0) { "Relay endpoint missing port: $rawRelay" }
+            rawRelay.substring(0, colonIdx) to rawRelay.substring(colonIdx + 1)
+        }
+
+        val relayPort = relayPortStr.toIntOrNull()
+        require(relayPort != null && relayPort in 1..65535) {
+            "Relay port must be an integer in 1..65535, got: $relayPortStr"
+        }
+
+        return RelayConfig.of(relayHost, relayPort, rawKey)
+            ?: throw IllegalArgumentException("Invalid relay host or key in pairing URI")
     }
 
     private fun parseQuery(rawQuery: String): Map<String, String> {

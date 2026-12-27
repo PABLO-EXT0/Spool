@@ -107,6 +107,23 @@ pub struct DirectWifiStatus {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayEndpoint {
+    pub host: String,
+    pub port: u16,
+    pub phone_key: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RelayStatus {
+    pub configured: bool,
+    pub connected: bool,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub relayed_bytes: u64,
+    pub last_error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaemonStatus {
     pub version: String,
@@ -120,6 +137,8 @@ pub struct DaemonStatus {
     pub connection_mode: ConnectionMode,
     pub mdns_active: bool,
     pub autostart_enabled: bool,
+    #[serde(default)]
+    pub linger_enabled: bool,
     pub scanning: bool,
     pub total_videos: u64,
     pub total_bytes: u64,
@@ -130,6 +149,8 @@ pub struct DaemonStatus {
     pub active_streams: Vec<ActiveStream>,
     pub direct_wifi: DirectWifiStatus,
     pub active_pairing: Option<PairingSessionInfo>,
+    #[serde(default)]
+    pub relay: RelayStatus,
 }
 
 // --- HTTPS Client API DTOs ---
@@ -150,6 +171,8 @@ pub struct PairClaimResponse {
     pub bearer_token: String,
     pub cert_fingerprint_sha256: String,
     pub protocol_version: u32,
+    #[serde(default)]
+    pub relay: Option<RelayEndpoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,6 +205,8 @@ pub struct LibrarySyncResponse {
     pub roots: Vec<MediaRoot>,
     pub videos: Vec<VideoRecord>,
     pub total_matching: u64,
+    #[serde(default)]
+    pub relay: Option<RelayEndpoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

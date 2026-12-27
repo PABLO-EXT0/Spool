@@ -171,6 +171,31 @@ impl IpcClient {
             .await
     }
 
+    pub async fn set_relay_config(
+        &self,
+        host: String,
+        port: u16,
+        key: String,
+    ) -> Result<Value, String> {
+        let req = serde_json::json!({
+            "host": host,
+            "port": port,
+            "key": key,
+        });
+        self.request_json("POST", "/ipc/relay/config", Some(&req))
+            .await
+    }
+
+    pub async fn remove_relay_config(&self) -> Result<Value, String> {
+        self.request_json("POST", "/ipc/relay/remove", Option::<&()>::None)
+            .await
+    }
+
+    pub async fn enable_linger(&self) -> Result<Value, String> {
+        self.request_json("POST", "/ipc/linger", Option::<&()>::None)
+            .await
+    }
+
     async fn request_json<B, R>(
         &self,
         method: &str,

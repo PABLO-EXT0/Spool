@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ipc_client;
+mod relay_ssh;
+mod underpass;
 mod update;
 
 use ipc_client::IpcClient;
@@ -69,6 +71,68 @@ async fn get_logs(ipc: State<'_, IpcClient>) -> Result<LogsResponse, String> {
 }
 
 #[tauri::command]
+fn list_underpass_servers() -> Vec<underpass::UnderpassServer> {
+    underpass::discover_underpass_servers()
+}
+
+#[tauri::command]
+async fn install_remote_relay(
+    ipc: State<'_, IpcClient>,
+    host: String,
+    port: u16,
+    user: String,
+    password: Option<String>,
+) -> Result<Value, String> {
+    let installed = relay_ssh::install_remote_relay(relay_ssh::SshRelayInstallRequest {
+        host,
+        port,
+        user,
+        password,
+        relay_bin_path: None,
+    })
+    .await?;
+    ipc.set_relay_config(installed.host, installed.port, installed.key)
+        .await
+}
+
+#[tauri::command]
+async fn remove_remote_relay(
+    ipc: State<'_, IpcClient>,
+    host: Option<String>,
+    port: Option<u16>,
+    user: Option<String>,
+    password: Option<String>,
+) -> Result<Value, String> {
+    let remote_err = match host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+        Some(trimmed_host) => {
+            let ssh_port = port.unwrap_or(22);
+            let ssh_user = user
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .unwrap_or("root")
+                .to_string();
+            relay_ssh::remove_remote_relay(trimmed_host.to_string(), ssh_port, ssh_user, password)
+                .await
+                .err()
+        }
+        None => None,
+    };
+    let local_res = ipc.remove_relay_config().await?;
+    if let Some(err) = remote_err {
+        return Err(format!(
+            "Removed local relay config, but remote uninstall failed: {err}"
+        ));
+    }
+    Ok(local_res)
+}
+
+#[tauri::command]
+async fn enable_boot_linger(ipc: State<'_, IpcClient>) -> Result<Value, String> {
+    ipc.enable_linger().await
+}
+
+#[tauri::command]
 async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog().file().pick_folder(move |folder| {
@@ -103,6 +167,10 @@ fn main() {
             set_autostart,
             set_direct_wifi,
             get_logs,
+            list_underpass_servers,
+            install_remote_relay,
+            remove_remote_relay,
+            enable_boot_linger,
             pick_folder,
             update::check_update,
             update::install_update,

@@ -156,6 +156,16 @@ data class SpoolUiState(
     val appLockError: String? = null,
     val awayMode: Boolean = false,
     val autoPlayNext: Boolean = true,
+    val remoteSessionBytes: Long = 0L,
+    val remoteTodayBytes: Long = 0L,
+    val remoteMonthBytes: Long = 0L,
+    val warnOnCellular: Boolean = false,
+    val largeVideoWarnMb: Int = 100,
+    val dailyCapMb: Int = 0,
+    val monthlyCapMb: Int = 0,
+    val pendingCellularVideo: UiVideoItem? = null,
+    val cellularPromptReason: String? = null,
+    val pcAsleepOrOffline: Boolean = false,
 )
 
 interface SpoolActions {
@@ -211,5 +221,13 @@ interface SpoolActions {
     fun onArchiveDeleteCompleted(deletedCount: Int)
     fun checkForAppUpdates()
     fun downloadAndInstallAppUpdate()
+    fun updateCellularSafeguards(
+        warnOnCellular: Boolean,
+        largeVideoWarnMb: Int,
+        dailyCapMb: Int,
+        monthlyCapMb: Int,
+    )
+    fun confirmCellularPlayback()
+    fun dismissCellularPrompt()
     fun dismissNotice()
 }

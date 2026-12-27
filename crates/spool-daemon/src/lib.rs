@@ -1,16 +1,17 @@
 pub mod archive_api;
 pub mod https_api;
 pub mod ipc_api;
+pub mod relay_client;
 pub mod state;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spool_auth::AuthStore;
-use spool_core::{SpoolError, SpoolResult};
+use spool_core::{RelayStatus, SpoolError, SpoolResult};
 use spool_index::{start_watcher, LibraryDb, ThumbGenerator};
 use spool_media::StreamTracker;
 use spool_net::{local_lan_ipv4s, primary_lan_ip, validate_listen_ip, MdnsAdvertiser};
@@ -186,6 +187,9 @@ pub async fn start_daemon(config: DaemonConfig, logs: LogBuffer) -> SpoolResult<
         scanning: Arc::new(AtomicBool::new(false)),
         scan_lock: Arc::new(AsyncMutex::new(())),
         thumb_notify: Arc::new(Notify::new()),
+        relay_status: Arc::new(Mutex::new(RelayStatus::default())),
+        relay_relayed_bytes: Arc::new(AtomicU64::new(0)),
+        relay_reload_notify: Arc::new(Notify::new()),
         listen_addresses,
         https_port: resolved_port,
         pairing_host,
@@ -279,6 +283,14 @@ pub async fn start_daemon(config: DaemonConfig, logs: LogBuffer) -> SpoolResult<
             }
         }));
     }
+
+    // 5. Optional outbound relay client (idle when no relay.json is configured)
+    tasks.push(tokio::spawn(relay_client::run_relay_client(
+        state.clone(),
+        tls_acceptor.clone(),
+        https_router.clone(),
+        shutdown_rx.clone(),
+    )));
 
     // Trigger an initial background scan of existing roots on startup.
     if !db.list_roots().unwrap_or_default().is_empty() {

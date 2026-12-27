@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -108,11 +110,32 @@ fun LibraryScreen(
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
             LibraryHeader(
                 uiState = uiState,
-                onToggleAwayMode = actions::toggleAwayMode,
                 onLockApp = actions::lockApp,
                 onRefresh = actions::refreshLibrary,
                 onNavigateToArchive = onNavigateToArchive,
             )
+        }
+
+        // Honest banner when PC is asleep or offline over relay
+        if (uiState.pcAsleepOrOffline) {
+            item(key = "pc_asleep_notice", span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CinemaColors.AmberBg)
+                        .border(1.dp, CinemaColors.AmberBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Your PC appears asleep or turned off. Pinned offline videos remain playable.",
+                        color = Color(0xFFFCD34D),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                    )
+                }
+            }
         }
 
         // Empty / Onboarding state when no PC is paired yet
@@ -375,20 +398,62 @@ fun LibraryScreen(
             }
         }
     }
+
+    val pendingVideo = uiState.pendingCellularVideo
+    if (pendingVideo != null) {
+        AlertDialog(
+            onDismissRequest = actions::dismissCellularPrompt,
+            containerColor = CinemaColors.Card,
+            titleContentColor = CinemaColors.Text,
+            textContentColor = CinemaColors.Muted,
+            title = {
+                Text(
+                    text = "Stream over Mobile Data?",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = uiState.cellularPromptReason
+                        ?: "Streaming \"${pendingVideo.title}\" remotely will use mobile data.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = actions::confirmCellularPlayback,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinemaColors.Gold,
+                        contentColor = CinemaColors.GoldInk,
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(text = "Play Anyway", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = actions::dismissCellularPrompt) {
+                    Text(text = "Cancel", color = CinemaColors.Muted, fontSize = 12.sp)
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun LibraryHeader(
     uiState: SpoolUiState,
-    onToggleAwayMode: () -> Unit,
     onLockApp: () -> Unit,
     onRefresh: () -> Unit,
     onNavigateToArchive: () -> Unit,
 ) {
     val (connLabel, connDot) = when {
-        uiState.awayMode -> "Outside Home" to CinemaColors.Gold
         uiState.connectionKind == ConnectionKind.HOME_LAN -> "Home Wi-Fi" to CinemaColors.Emerald
         uiState.connectionKind == ConnectionKind.DIRECT_WIFI -> "Direct Wi-Fi" to CinemaColors.Sky
+        uiState.connectionKind == ConnectionKind.REMOTE -> "Remote" to CinemaColors.Gold
+        uiState.pcAsleepOrOffline -> "PC Offline" to CinemaColors.Rose
         else -> "Offline" to CinemaColors.Amber
     }
 
@@ -524,15 +589,37 @@ private fun LibraryHeader(
                 )
             }
 
-            val pillBg = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.14f) else CinemaColors.EmeraldBg
-            val pillBorder = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.45f) else CinemaColors.EmeraldBorder
-            val pillColor = if (uiState.awayMode) CinemaColors.Gold else CinemaColors.Emerald
+            val (badgeText, pillColor, pillBg, pillBorder) = when (uiState.connectionKind) {
+                ConnectionKind.HOME_LAN -> Quad(
+                    "WAN: 0 B",
+                    CinemaColors.Emerald,
+                    CinemaColors.EmeraldBg,
+                    CinemaColors.EmeraldBorder,
+                )
+                ConnectionKind.DIRECT_WIFI -> Quad(
+                    "Direct · WAN: 0 B",
+                    CinemaColors.Sky,
+                    CinemaColors.Sky.copy(alpha = 0.14f),
+                    CinemaColors.Sky.copy(alpha = 0.40f),
+                )
+                ConnectionKind.REMOTE -> Quad(
+                    "Remote · ${formatBytes(uiState.remoteSessionBytes)}",
+                    CinemaColors.Gold,
+                    CinemaColors.Gold.copy(alpha = 0.14f),
+                    CinemaColors.Gold.copy(alpha = 0.45f),
+                )
+                ConnectionKind.OFFLINE -> Quad(
+                    if (uiState.pcAsleepOrOffline) "PC Offline" else "Offline",
+                    if (uiState.pcAsleepOrOffline) CinemaColors.Rose else CinemaColors.Amber,
+                    if (uiState.pcAsleepOrOffline) CinemaColors.RoseBg else CinemaColors.AmberBg,
+                    if (uiState.pcAsleepOrOffline) CinemaColors.Rose.copy(alpha = 0.40f) else CinemaColors.AmberBorder,
+                )
+            }
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(pillBg)
                     .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
-                    .clickable(onClick = onToggleAwayMode)
                     .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -544,7 +631,7 @@ private fun LibraryHeader(
                         .background(pillColor),
                 )
                 Text(
-                    text = if (uiState.awayMode) "Outside Home" else "Home Wi-Fi",
+                    text = badgeText,
                     color = pillColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -554,6 +641,13 @@ private fun LibraryHeader(
         }
     }
 }
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)
 
 @Composable
 private fun UnpairedOnboardingCard(onNavigateToDevices: () -> Unit) {

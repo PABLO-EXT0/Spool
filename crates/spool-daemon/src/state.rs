@@ -2,14 +2,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use spool_auth::AuthStore;
 use spool_core::{
-    ConnectionMode, DaemonStatus, LogEntry, SpoolError, SpoolPaths, SpoolResult,
-    DEFAULT_HTTPS_PORT, PROTOCOL_VERSION,
+    ConnectionMode, DaemonStatus, LogEntry, RelayEndpoint, RelayStatus, SpoolError, SpoolPaths,
+    SpoolResult, DEFAULT_HTTPS_PORT, PROTOCOL_VERSION,
 };
 use spool_index::{scan_all, scan_root, thumbs_stats, LibraryDb, LibraryWatcher, ThumbGenerator};
 use spool_media::StreamTracker;
@@ -238,6 +238,9 @@ pub struct DaemonState {
     pub scanning: Arc<AtomicBool>,
     pub scan_lock: Arc<AsyncMutex<()>>,
     pub thumb_notify: Arc<Notify>,
+    pub relay_status: Arc<Mutex<RelayStatus>>,
+    pub relay_relayed_bytes: Arc<AtomicU64>,
+    pub relay_reload_notify: Arc<Notify>,
     pub listen_addresses: Vec<String>,
     pub https_port: u16,
     pub pairing_host: String,
@@ -246,6 +249,20 @@ pub struct DaemonState {
 }
 
 impl DaemonState {
+    pub fn relay_endpoint(&self) -> Option<RelayEndpoint> {
+        crate::relay_client::RelayConfig::load(&self.paths.data_dir).and_then(|cfg| cfg.endpoint())
+    }
+
+    pub fn relay_status_snapshot(&self) -> RelayStatus {
+        let mut status = self
+            .relay_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        status.relayed_bytes = self.relay_relayed_bytes.load(Ordering::Relaxed);
+        status
+    }
+
     pub fn build_status(&self) -> SpoolResult<DaemonStatus> {
         let roots = self.db.list_roots()?;
         let (total_videos, total_bytes) = self.db.totals()?;
@@ -271,6 +288,7 @@ impl DaemonState {
             connection_mode,
             mdns_active: self.mdns_active.load(Ordering::Relaxed),
             autostart_enabled: is_autostart_enabled(),
+            linger_enabled: is_linger_enabled(),
             scanning: self.scanning.load(Ordering::Relaxed),
             total_videos,
             total_bytes,
@@ -281,6 +299,7 @@ impl DaemonState {
             active_streams: self.tracker.list_active(),
             direct_wifi,
             active_pairing: self.auth.active_pairing(),
+            relay: self.relay_status_snapshot(),
         })
     }
 
@@ -446,6 +465,69 @@ pub fn is_autostart_enabled() -> bool {
     }
 }
 
+/// Best-effort check whether systemd user lingering is enabled for `$USER`.
+pub fn is_linger_enabled() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(user) = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")) else {
+            return false;
+        };
+        let user = user.trim();
+        if user.is_empty() {
+            return false;
+        }
+        match Command::new("loginctl")
+            .args(["show-user", user, "-p", "Linger"])
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                String::from_utf8_lossy(&out.stdout).trim() == "Linger=yes"
+            }
+            _ => false,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Enable systemd user lingering for `$USER` so `spool-daemon.service` stays running after logout.
+pub fn enable_user_linger() -> SpoolResult<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("LOGNAME"))
+            .map_err(|_| {
+                SpoolError::Config("could not determine current user for linger".into())
+            })?;
+        let user = user.trim();
+        if user.is_empty() {
+            return Err(SpoolError::Config(
+                "could not determine current user for linger".into(),
+            ));
+        }
+        let status = Command::new("loginctl")
+            .args(["enable-linger", user])
+            .status()
+            .map_err(|e| {
+                SpoolError::Config(format!("failed to run loginctl enable-linger: {e}"))
+            })?;
+        if !status.success() {
+            return Err(SpoolError::Config(
+                "loginctl enable-linger failed".to_string(),
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(SpoolError::Config(
+            "systemd lingering is only supported on Linux".to_string(),
+        ))
+    }
+}
+
 /// If running from an ephemeral AppImage mount (`/tmp/.mount_*`) or with
 /// `APPIMAGE` set, atomically copy `exe` to `$XDG_DATA_HOME/spool/bin/spoold`
 /// (falling back to `$HOME/.local/share/spool/bin/spoold`) so autostart survives
@@ -589,6 +671,7 @@ pub fn install_systemd_service(exec_override: Option<&Path>) -> SpoolResult<Path
          ExecStart={exec_start}\n\
          Restart=on-failure\n\
          RestartSec=3\n\
+         TimeoutStopSec=5\n\
          Environment=RUST_LOG=info\n\
          \n\
          [Install]\n\

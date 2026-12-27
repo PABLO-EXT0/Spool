@@ -67,4 +67,45 @@ class PairingUriTest {
         val parsed = PairingUri.parse(uri, allowEmulatorHost = true)
         assertEquals("10.0.2.2", parsed.host)
     }
+
+    @Test
+    fun roundTripsWithoutAndWithRelay() {
+        val phoneKey = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        val withoutRelay = PairingPayload(
+            version = 1,
+            token = "tok_1",
+            sasCode = "482910",
+            host = "192.168.1.50",
+            port = 7433,
+            certFingerprintSha256 = validFp,
+            hostName = "Desk PC",
+        )
+        val parsedPlain = PairingUri.parse(withoutRelay.toUriString())
+        assertEquals(withoutRelay, parsedPlain)
+
+        val withRelay = withoutRelay.copy(
+            relay = RelayConfig("relay.example.com", 47_821, phoneKey),
+        )
+        val uriWithRelay = withRelay.toUriString()
+        assertEquals(true, uriWithRelay.contains("&relay="))
+        assertEquals(true, uriWithRelay.contains("&rk="))
+        assertEquals(withRelay, PairingUri.parse(uriWithRelay))
+
+        val withIpv6Relay = withoutRelay.copy(
+            relay = RelayConfig("2001:db8::1", 47_822, phoneKey),
+        )
+        assertEquals(withIpv6Relay, PairingUri.parse(withIpv6Relay.toUriString()))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsPartialRelayParams() {
+        val uri = "spool://pair?v=1&token=t1&sas=123456&host=192.168.1.10&port=7433&fp=$validFp&name=PC&relay=relay.example.com:47821"
+        PairingUri.parse(uri)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsMalformedRelayKey() {
+        val uri = "spool://pair?v=1&token=t1&sas=123456&host=192.168.1.10&port=7433&fp=$validFp&name=PC&relay=relay.example.com:47821&rk=nothex"
+        PairingUri.parse(uri)
+    }
 }

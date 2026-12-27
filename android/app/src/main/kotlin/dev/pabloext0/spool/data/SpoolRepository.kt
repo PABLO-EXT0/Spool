@@ -10,6 +10,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import dev.pabloext0.spool.link.CacheEntry
+import dev.pabloext0.spool.link.ConnectionKind
 import dev.pabloext0.spool.link.DEFAULT_HTTPS_PORT
 import dev.pabloext0.spool.link.LibraryQuery
 import dev.pabloext0.spool.link.OfflineCacheManager
@@ -18,6 +19,8 @@ import dev.pabloext0.spool.link.PairedHost
 import dev.pabloext0.spool.link.PairingUri
 import dev.pabloext0.spool.link.PinnedTlsClient
 import dev.pabloext0.spool.link.PrivateLanGuard
+import dev.pabloext0.spool.link.RelayAwayException
+import dev.pabloext0.spool.link.RelaySocketFactory
 import dev.pabloext0.spool.link.SpoolApiClient
 import dev.pabloext0.spool.link.UpdateVideoStateRequest
 import dev.pabloext0.spool.net.LocalWifiManager
@@ -43,8 +46,13 @@ class SpoolRepository(
     private val wifiManager: LocalWifiManager,
 ) {
     private val appContext = context.applicationContext
+    val remoteDataTracker = RemoteDataTracker(appContext)
     private val offlineDir: File = File(appContext.filesDir, "offline").apply { mkdirs() }
     private val thumbCacheDir: File = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
+
+    @Volatile
+    var lastConnectionKind: ConnectionKind = ConnectionKind.OFFLINE
+        private set
 
     init {
         runCatching { File(offlineDir, ".nomedia").createNewFile() }
@@ -146,6 +154,50 @@ class SpoolRepository(
         return client
     }
 
+    fun buildRelayOkHttpClient(host: PairedHost): OkHttpClient {
+        val relay = requireNotNull(host.relay) { "Relay is not configured for ${host.hostName}" }
+        val client = PinnedTlsClient.buildPinnedClient(
+            expectedFingerprintSha256 = host.certFingerprintSha256,
+            socketFactory = RelaySocketFactory(relay) { bytes -> remoteDataTracker.addBytes(bytes) },
+            connectTimeoutMs = 8_000,
+            readTimeoutMs = 60_000,
+        )
+        activeOkHttpRef.set(client)
+        activeBearerRef.set(host.bearerToken)
+        return client
+    }
+
+    fun buildRelayApiClient(host: PairedHost): SpoolApiClient {
+        val okHttp = buildRelayOkHttpClient(host)
+        return SpoolApiClient(
+            host = host.address,
+            port = host.port,
+            client = okHttp,
+            bearerToken = host.bearerToken,
+            allowAwayHost = true,
+        )
+    }
+
+    suspend fun resolveAndBindRoute(host: PairedHost): ConnectionKind = withContext(Dispatchers.IO) {
+        if (wifiManager.isWifiConnected() && wifiManager.probeTcpReachable(host.address, host.port, timeoutMs = 1_500)) {
+            buildPinnedOkHttpClient(host, awayMode = false)
+            val kind = if (wifiManager.connectionKind.value == ConnectionKind.DIRECT_WIFI) {
+                ConnectionKind.DIRECT_WIFI
+            } else {
+                ConnectionKind.HOME_LAN
+            }
+            lastConnectionKind = kind
+            return@withContext kind
+        }
+        if (host.relay != null) {
+            buildRelayOkHttpClient(host)
+            lastConnectionKind = ConnectionKind.REMOTE
+            return@withContext ConnectionKind.REMOTE
+        }
+        lastConnectionKind = ConnectionKind.OFFLINE
+        ConnectionKind.OFFLINE
+    }
+
     fun buildApiClient(
         host: PairedHost,
         overrideAddress: String? = null,
@@ -178,16 +230,59 @@ class SpoolRepository(
 
     suspend fun syncHost(host: PairedHost): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val api = buildApiClient(host, awayMode = getAwayMode())
             val entity = db.hostDao().getById(host.hostId)
             val since = entity?.lastSyncedAt?.takeIf { it > 0L }
+            val effectiveHost = entity?.toModel() ?: host
 
-            val response = api.sync(LibraryQuery(since = since))
-            val rootEntities = response.roots.map { MediaRootEntity.fromModel(host.hostId, it) }
-            val videoEntities = response.videos.map { VideoEntity.fromModel(host.hostId, it) }
+            val route = resolveAndBindRoute(effectiveHost)
+            val response = when (route) {
+                ConnectionKind.HOME_LAN, ConnectionKind.DIRECT_WIFI -> {
+                    try {
+                        val api = buildApiClient(effectiveHost, awayMode = false)
+                        api.sync(LibraryQuery(since = since))
+                    } catch (e: IOException) {
+                        if (effectiveHost.relay != null) {
+                            lastConnectionKind = ConnectionKind.REMOTE
+                            try {
+                                buildRelayApiClient(effectiveHost).sync(LibraryQuery(since = since))
+                            } catch (relayErr: RelayAwayException) {
+                                lastConnectionKind = ConnectionKind.OFFLINE
+                                throw RelayAwayException("Your PC is offline or asleep")
+                            }
+                        } else {
+                            lastConnectionKind = ConnectionKind.OFFLINE
+                            throw e
+                        }
+                    }
+                }
+                ConnectionKind.REMOTE -> {
+                    try {
+                        buildRelayApiClient(effectiveHost).sync(LibraryQuery(since = since))
+                    } catch (relayErr: RelayAwayException) {
+                        lastConnectionKind = ConnectionKind.OFFLINE
+                        throw RelayAwayException("Your PC is offline or asleep")
+                    }
+                }
+                ConnectionKind.OFFLINE -> {
+                    lastConnectionKind = ConnectionKind.OFFLINE
+                    throw IOException("Host unreachable (connect to Wi-Fi or configure remote relay on PC)")
+                }
+            }
+
+            response.relay?.let { relay ->
+                db.hostDao().updateRelayConfig(
+                    hostId = effectiveHost.hostId,
+                    relayHost = relay.host,
+                    relayPort = relay.port,
+                    relayPhoneKey = relay.phoneKey,
+                )
+            }
+
+            val rootEntities = response.roots.map { MediaRootEntity.fromModel(effectiveHost.hostId, it) }
+            val videoEntities = response.videos.map { VideoEntity.fromModel(effectiveHost.hostId, it) }
 
             db.applySyncDelta(
-                hostId = host.hostId,
+                hostId = effectiveHost.hostId,
                 roots = rootEntities,
                 videos = videoEntities,
                 serverTime = response.serverTime,
@@ -291,8 +386,17 @@ class SpoolRepository(
             certFingerprintSha256 = PinnedTlsClient.normalizeFingerprint(claimResponse.certFingerprintSha256),
             bearerToken = claimResponse.bearerToken,
             deviceId = claimResponse.deviceId,
+            relay = claimResponse.relay,
         )
         db.hostDao().upsert(HostEntity.fromModel(paired, lastSyncedAt = 0L))
+        claimResponse.relay?.let { relay ->
+            db.hostDao().updateRelayConfig(
+                hostId = paired.hostId,
+                relayHost = relay.host,
+                relayPort = relay.port,
+                relayPhoneKey = relay.phoneKey,
+            )
+        }
         setActiveHostId(paired.hostId)
         buildPinnedOkHttpClient(paired)
         return paired

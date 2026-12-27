@@ -1,5 +1,5 @@
+use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
 
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -71,6 +71,31 @@ pub fn router(state: DaemonState) -> Router {
         .with_state(state)
 }
 
+/// Perform the TLS handshake on `stream` and serve the Axum `router` over HTTP/1 or HTTP/2.
+pub async fn serve_tls_stream<S>(
+    stream: S,
+    peer_addr: SocketAddr,
+    acceptor: TlsAcceptor,
+    app: Router,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let tls_stream = match acceptor.accept(stream).await {
+        Ok(s) => s,
+        Err(err) => {
+            debug!(peer = %peer_addr, error = %err, "TLS handshake failed");
+            return;
+        }
+    };
+
+    let builder = AutoBuilder::new(TokioExecutor::new());
+    let io = TokioIo::new(tls_stream);
+    let service = TowerToHyperService::new(app);
+    if let Err(err) = builder.serve_connection_with_upgrades(io, service).await {
+        debug!(peer = %peer_addr, error = %err, "HTTPS connection closed with error");
+    }
+}
+
 /// Accept TLS connections on `listener` and serve the Axum `router` until `shutdown_rx` changes.
 pub async fn serve_tls_listener(
     listener: TcpListener,
@@ -78,8 +103,6 @@ pub async fn serve_tls_listener(
     app: Router,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
-    let builder = Arc::new(AutoBuilder::new(TokioExecutor::new()));
-
     loop {
         tokio::select! {
             changed = shutdown_rx.changed() => {
@@ -98,23 +121,8 @@ pub async fn serve_tls_listener(
 
                 let acceptor = acceptor.clone();
                 let app = app.clone();
-                let builder = Arc::clone(&builder);
 
-                tokio::spawn(async move {
-                    let tls_stream = match acceptor.accept(tcp_stream).await {
-                        Ok(s) => s,
-                        Err(err) => {
-                            debug!(peer = %peer_addr, error = %err, "TLS handshake failed");
-                            return;
-                        }
-                    };
-
-                    let io = TokioIo::new(tls_stream);
-                    let service = TowerToHyperService::new(app);
-                    if let Err(err) = builder.serve_connection_with_upgrades(io, service).await {
-                        debug!(peer = %peer_addr, error = %err, "HTTPS connection closed with error");
-                    }
-                });
+                tokio::spawn(serve_tls_stream(tcp_stream, peer_addr, acceptor, app));
             }
         }
     }
@@ -289,7 +297,10 @@ async fn claim_pairing(
     Json(req): Json<PairClaimRequest>,
 ) -> Response {
     match state.auth.claim_pairing(req) {
-        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Ok(mut resp) => {
+            resp.relay = state.relay_endpoint();
+            (StatusCode::OK, Json(resp)).into_response()
+        }
         Err(err) => spool_error_response(err),
     }
 }
@@ -317,6 +328,7 @@ async fn get_sync(
         roots,
         videos,
         total_matching,
+        relay: state.relay_endpoint(),
     })
     .into_response()
 }
@@ -569,7 +581,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use axum::body::Body;
     use axum::http::{Method, Request};
@@ -676,6 +688,9 @@ mod tests {
             scanning: Arc::new(AtomicBool::new(false)),
             scan_lock: Arc::new(AsyncMutex::new(())),
             thumb_notify: Arc::new(Notify::new()),
+            relay_status: Arc::new(Mutex::new(spool_core::RelayStatus::default())),
+            relay_relayed_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            relay_reload_notify: Arc::new(Notify::new()),
             listen_addresses: vec!["127.0.0.1".to_string()],
             https_port: 7433,
             pairing_host: "127.0.0.1".to_string(),

@@ -207,6 +207,7 @@ fun ArchiveScreen(
                         text = when (uiState.connectionKind) {
                             ConnectionKind.HOME_LAN -> "Home LAN"
                             ConnectionKind.DIRECT_WIFI -> "Direct Wi-Fi"
+                            ConnectionKind.REMOTE -> "Remote Relay"
                             ConnectionKind.OFFLINE -> "PC Offline"
                         },
                         color = if (isOnline) CinemaColors.Emerald else CinemaColors.Amber,
