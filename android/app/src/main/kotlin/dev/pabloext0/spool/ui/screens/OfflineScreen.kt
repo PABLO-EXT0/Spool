@@ -23,6 +23,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -229,6 +231,9 @@ fun OfflineScreen(
                     video = video,
                     onOpen = { actions.openVideo(video.id) },
                     onUnpin = { actions.togglePin(video.id) },
+                    onToggleVisibility = { visible ->
+                        actions.toggleOfflineMediaVisibility(video.id, visible)
+                    },
                 )
             }
         }
@@ -261,8 +266,10 @@ private fun PinnedVideoRow(
     video: UiVideoItem,
     onOpen: () -> Unit,
     onUnpin: () -> Unit,
+    onToggleVisibility: (Boolean) -> Unit,
 ) {
-    Row(
+    val isVisibleToOtherApps = !video.exportedMediaUri.isNullOrBlank()
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
@@ -270,38 +277,83 @@ private fun PinnedVideoRow(
             .border(1.dp, CinemaColors.Border, RoundedCornerShape(10.dp))
             .clickable(onClick = onOpen)
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = video.title,
+                    color = CinemaColors.Text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${formatDuration(video.durationMs)} · ${formatBytes(video.fileSize)} · Protected",
+                    color = CinemaColors.Muted,
+                    fontSize = 11.sp,
+                    style = TabularMono,
+                )
+            }
             Text(
-                text = video.title,
-                color = CinemaColors.Text,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${formatDuration(video.durationMs)} · ${formatBytes(video.fileSize)} · Protected",
+                text = "Unpin",
                 color = CinemaColors.Muted,
                 fontSize = 11.sp,
-                style = TabularMono,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .border(1.dp, CinemaColors.Border, RoundedCornerShape(7.dp))
+                    .clickable(onClick = onUnpin)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
-        Text(
-            text = "Unpin",
-            color = CinemaColors.Muted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+
+        Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .border(1.dp, CinemaColors.Border, RoundedCornerShape(7.dp))
-                .clickable(onClick = onUnpin)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        )
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(CinemaColors.Inset)
+                .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = "Visible to other apps",
+                    color = CinemaColors.Text,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = if (isVisibleToOtherApps) "Visible (Movies/Spool)" else "Hidden (Private)",
+                    color = if (isVisibleToOtherApps) CinemaColors.Gold else CinemaColors.Muted,
+                    fontSize = 10.sp,
+                    style = TabularMono,
+                )
+            }
+            Switch(
+                checked = isVisibleToOtherApps,
+                onCheckedChange = { onToggleVisibility(!isVisibleToOtherApps) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = CinemaColors.GoldInk,
+                    checkedTrackColor = CinemaColors.Gold,
+                    uncheckedThumbColor = CinemaColors.Muted,
+                    uncheckedTrackColor = CinemaColors.Card,
+                    uncheckedBorderColor = CinemaColors.Border,
+                ),
+            )
+        }
     }
 }

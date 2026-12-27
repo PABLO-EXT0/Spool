@@ -8,7 +8,8 @@ pub use direct_wifi::{
     DIRECT_WIFI_PROFILE_NAME,
 };
 pub use ip::{
-    is_private_lan_ip, local_lan_ipv4s, primary_lan_ip, system_hostname, validate_listen_ip,
+    is_cgnat_ipv4, is_private_lan_ip, local_lan_ipv4s, primary_lan_ip, system_hostname,
+    validate_listen_ip,
 };
 pub use mdns::MdnsAdvertiser;
 
@@ -28,6 +29,9 @@ mod tests {
             "172.31.255.254",
             "192.168.0.1",
             "192.168.1.42",
+            "100.64.0.1",
+            "100.119.5.27",
+            "100.127.255.254",
             "169.254.1.10",
             "127.0.0.1",
             "127.0.1.1",
@@ -58,7 +62,8 @@ mod tests {
             "172.15.255.255",
             "172.32.0.0",
             "192.169.0.1",
-            "100.64.0.1",
+            "100.63.255.255",
+            "100.128.0.0",
             "2001:4860:4860::8888",
             "2606:4700:4700::1111",
             "ff02::1",
@@ -138,6 +143,25 @@ mod tests {
             ip::select_primary_lan_ip(&no_192),
             Some(Ipv4Addr::new(10, 0, 0, 2))
         );
+
+        let with_cgnat = vec![
+            Ipv4Addr::new(100, 119, 5, 27),
+            Ipv4Addr::new(192, 168, 100, 3),
+        ];
+        assert_eq!(
+            ip::select_primary_lan_ip(&with_cgnat),
+            Some(Ipv4Addr::new(192, 168, 100, 3))
+        );
+    }
+
+    #[test]
+    fn recognizes_cgnat_ipv4_range_only() {
+        assert!(is_cgnat_ipv4(Ipv4Addr::new(100, 64, 0, 0)));
+        assert!(is_cgnat_ipv4(Ipv4Addr::new(100, 119, 5, 27)));
+        assert!(is_cgnat_ipv4(Ipv4Addr::new(100, 127, 255, 255)));
+        assert!(!is_cgnat_ipv4(Ipv4Addr::new(100, 63, 255, 255)));
+        assert!(!is_cgnat_ipv4(Ipv4Addr::new(100, 128, 0, 0)));
+        assert!(!is_cgnat_ipv4(Ipv4Addr::new(192, 168, 1, 1)));
     }
 
     #[test]

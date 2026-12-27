@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
+import java.net.URLEncoder
 
 class SpoolApiException(
     val statusCode: Int,
@@ -33,8 +34,9 @@ class SpoolApiClient(
     private val client: OkHttpClient,
     private val bearerToken: String? = null,
     allowEmulatorHost: Boolean = false,
+    allowAwayHost: Boolean = false,
 ) {
-    val host: String = PrivateLanGuard.requirePrivateLanHost(host, allowEmulatorHost)
+    val host: String = PrivateLanGuard.requireAllowedHost(host, allowAwayHost, allowEmulatorHost)
 
     init {
         require(port in 1..65535) { "Port must be in 1..65535, got: $port" }
@@ -57,6 +59,17 @@ class SpoolApiClient(
 
     fun streamUrl(videoId: String): String =
         endpointUrl("v1", "videos", videoId, "stream").toString()
+
+    fun streamUrlWithTicket(videoId: String, ticket: String): String =
+        "${streamUrl(videoId)}?ticket=${URLEncoder.encode(ticket, "UTF-8")}"
+
+    fun createStreamTicket(videoId: String): String {
+        val body = "{}".toRequestBody(JSON_MEDIA_TYPE)
+        val request = authorizedRequestBuilder(endpointUrl("v1", "videos", videoId, "ticket"))
+            .post(body)
+            .build()
+        return executeJsonObject(request) { StreamTicketResponse.fromJson(it).ticket }
+    }
 
     fun remuxUrl(videoId: String): String =
         endpointUrl("v1", "videos", videoId, "remux").toString()

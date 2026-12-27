@@ -22,7 +22,8 @@ use tracing::{info, warn};
 
 pub use state::{
     install_systemd_service, is_autostart_enabled, select_pairing_host, systemd_user_service_path,
-    uninstall_systemd_service, DaemonConfig, DaemonState, LogBuffer, LogBufferLayer,
+    uninstall_systemd_service, DaemonConfig, DaemonState, LogBuffer, LogBufferLayer, StreamTicket,
+    StreamTicketStore, STREAM_TICKET_TTL_SECS,
 };
 
 const DRIVE_PRESENCE_INTERVAL: Duration = Duration::from_secs(5);
@@ -175,6 +176,7 @@ pub async fn start_daemon(config: DaemonConfig, logs: LogBuffer) -> SpoolResult<
         paths: config.paths.clone(),
         db: db.clone(),
         auth: Arc::clone(&auth),
+        tickets: Arc::new(StreamTicketStore::new()),
         tracker: StreamTracker::new(),
         thumbs: ThumbGenerator::with_default_concurrency(config.paths.thumbs_dir.clone()),
         watcher: Arc::new(Mutex::new(watcher)),

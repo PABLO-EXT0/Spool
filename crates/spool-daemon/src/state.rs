@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,9 +16,80 @@ use spool_media::StreamTracker;
 use spool_net::{probe_direct_wifi, validate_listen_ip};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tracing::{debug, info, warn};
+use uuid::Uuid;
 
 const MAX_LOG_ENTRIES: usize = 500;
 pub const SYSTEMD_SERVICE_NAME: &str = "spool-daemon.service";
+pub const STREAM_TICKET_TTL_SECS: i64 = 1800;
+
+/// Short-lived per-video streaming authorization ticket bound to a paired device.
+#[derive(Debug, Clone)]
+pub struct StreamTicket {
+    pub video_id: String,
+    pub device_id: String,
+    pub expires_at_unix: i64,
+}
+
+/// Thread-safe store for short-lived per-video streaming tickets.
+#[derive(Clone, Default)]
+pub struct StreamTicketStore {
+    inner: Arc<Mutex<HashMap<String, StreamTicket>>>,
+}
+
+impl StreamTicketStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Issue a new URL-safe random ticket valid for [`STREAM_TICKET_TTL_SECS`] (30 minutes).
+    pub fn issue_ticket(&self, video_id: &str, device_id: &str) -> (String, i64) {
+        self.issue_ticket_with_ttl(video_id, device_id, STREAM_TICKET_TTL_SECS)
+    }
+
+    pub(crate) fn issue_ticket_with_ttl(
+        &self,
+        video_id: &str,
+        device_id: &str,
+        ttl_secs: i64,
+    ) -> (String, i64) {
+        let now = Utc::now().timestamp();
+        let expires_at = now + ttl_secs;
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.retain(|_, t| t.expires_at_unix > now);
+        guard.insert(
+            token.clone(),
+            StreamTicket {
+                video_id: video_id.to_string(),
+                device_id: device_id.to_string(),
+                expires_at_unix: expires_at,
+            },
+        );
+        (token, expires_at)
+    }
+
+    /// Validate a stream ticket for the exact `video_id`.
+    ///
+    /// Lazily prunes expired tickets and returns `Some(device_id)` only if the
+    /// token exists, has not expired, and matches `video_id`.
+    pub fn validate_ticket(&self, ticket: &str, video_id: &str) -> Option<String> {
+        let now = Utc::now().timestamp();
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.retain(|_, t| t.expires_at_unix > now);
+        let entry = guard.get(ticket)?;
+        if entry.video_id == video_id && entry.expires_at_unix > now {
+            Some(entry.device_id.clone())
+        } else {
+            None
+        }
+    }
+}
 
 /// Runtime configuration for `spoold`.
 #[derive(Debug, Clone)]
@@ -158,6 +229,7 @@ pub struct DaemonState {
     pub paths: SpoolPaths,
     pub db: LibraryDb,
     pub auth: Arc<AuthStore>,
+    pub tickets: Arc<StreamTicketStore>,
     pub tracker: StreamTracker,
     pub thumbs: ThumbGenerator,
     pub watcher: Arc<Mutex<Option<LibraryWatcher>>>,

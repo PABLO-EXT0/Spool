@@ -427,6 +427,22 @@ data class ApiErrorBody(
     }
 }
 
+data class StreamTicketResponse(
+    val ticket: String,
+    val expiresAt: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("ticket", ticket)
+        .put("expires_at", expiresAt)
+
+    companion object {
+        fun fromJson(json: JSONObject): StreamTicketResponse = StreamTicketResponse(
+            ticket = json.getString("ticket"),
+            expiresAt = json.optNullableLong("expires_at") ?: 0L,
+        )
+    }
+}
+
 data class PairedHost(
     val hostId: String,
     val hostName: String,
@@ -437,6 +453,8 @@ data class PairedHost(
     val deviceId: String,
     val directWifiAddress: String? = null,
     val manualAddress: String? = null,
+    val awayAddress: String? = null,
+    val awayPort: Int = DEFAULT_HTTPS_PORT,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("host_id", hostId)
@@ -448,6 +466,8 @@ data class PairedHost(
         .put("device_id", deviceId)
         .putNullable("direct_wifi_address", directWifiAddress)
         .putNullable("manual_address", manualAddress)
+        .putNullable("away_address", awayAddress)
+        .put("away_port", awayPort)
 
     companion object {
         fun fromJson(json: JSONObject): PairedHost = PairedHost(
@@ -460,6 +480,8 @@ data class PairedHost(
             deviceId = json.getString("device_id"),
             directWifiAddress = json.optNullableString("direct_wifi_address"),
             manualAddress = json.optNullableString("manual_address"),
+            awayAddress = json.optNullableString("away_address"),
+            awayPort = json.optNullableInt("away_port") ?: DEFAULT_HTTPS_PORT,
         )
     }
 }

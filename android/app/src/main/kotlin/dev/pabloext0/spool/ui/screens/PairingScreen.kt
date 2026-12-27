@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
@@ -469,6 +471,220 @@ fun PairingScreen(
                     onSwitch = { actions.switchHost(host.hostId) },
                     onRemove = { actions.removeHost(host.hostId) },
                 )
+            }
+        }
+
+        // Active Host Outside Home / Away Address Card
+        uiState.activeHost?.let { activeHost ->
+            item(key = "away_endpoint_card") {
+                var awayAddress by rememberSaveable(activeHost.hostId, activeHost.awayAddress) {
+                    mutableStateOf(activeHost.awayAddress.orEmpty())
+                }
+                var awayPort by rememberSaveable(activeHost.hostId, activeHost.awayPort) {
+                    mutableStateOf(activeHost.awayPort.toString())
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CinemaColors.Card)
+                        .border(1.dp, CinemaColors.Border, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = CinemaColors.Gold,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Outside Home / Away Address",
+                            color = CinemaColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        text = "Used when Outside Home mode is enabled (e.g. Tailscale/WireGuard IP like 100.119.5.27 or hostname).",
+                        color = CinemaColors.Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CinemaTextField(
+                            value = awayAddress,
+                            onValueChange = { awayAddress = it },
+                            label = "Away IP / Hostname",
+                            modifier = Modifier.weight(2f),
+                        )
+                        CinemaTextField(
+                            value = awayPort,
+                            onValueChange = { awayPort = it },
+                            label = "Port",
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            actions.updateHostAwayEndpoint(
+                                hostId = activeHost.hostId,
+                                awayAddress = awayAddress.trim().ifBlank { null },
+                                awayPort = awayPort.trim().toIntOrNull() ?: DEFAULT_HTTPS_PORT,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, CinemaColors.Border),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CinemaColors.Inset,
+                            contentColor = CinemaColors.Gold,
+                        ),
+                    ) {
+                        Text(
+                            text = "Save Away Address",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+
+        // App Lock Card
+        item(key = "app_lock_card") {
+            var mainPassword by rememberSaveable { mutableStateOf("") }
+            var decoyPassword by rememberSaveable { mutableStateOf("") }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CinemaColors.Card)
+                    .border(1.dp, CinemaColors.Border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = CinemaColors.Gold,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "App Lock",
+                            color = CinemaColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (uiState.appLockEnabled) {
+                        Text(
+                            text = if (uiState.appLockHasDecoy) "Enabled · Decoy set" else "Enabled",
+                            color = CinemaColors.Emerald,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CinemaColors.EmeraldBg)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "Require a password to open Spool. Any other wrong password stays on the lock screen and shows Incorrect password.",
+                    color = CinemaColors.Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+                CinemaTextField(
+                    value = mainPassword,
+                    onValueChange = { mainPassword = it },
+                    label = if (uiState.appLockEnabled) "New Main Password" else "Main Password (min 4 chars)",
+                    isPassword = true,
+                    keyboardType = KeyboardType.Password,
+                )
+                CinemaTextField(
+                    value = decoyPassword,
+                    onValueChange = { decoyPassword = it },
+                    label = "Decoy Password (opens empty app, optional)",
+                    isPassword = true,
+                    keyboardType = KeyboardType.Password,
+                )
+                if (!uiState.appLockError.isNullOrBlank()) {
+                    Text(
+                        text = uiState.appLockError,
+                        color = Color(0xFFFDA4AF),
+                        fontSize = 11.sp,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            actions.configureAppLock(
+                                mainPassword = mainPassword,
+                                decoyPassword = decoyPassword.ifBlank { null },
+                            )
+                            mainPassword = ""
+                            decoyPassword = ""
+                        },
+                        enabled = mainPassword.length >= 4,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CinemaColors.Gold,
+                            contentColor = CinemaColors.GoldInk,
+                            disabledContainerColor = CinemaColors.Inset,
+                            disabledContentColor = CinemaColors.Muted,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = if (uiState.appLockEnabled) "Update Lock" else "Enable Lock",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (uiState.appLockEnabled) {
+                        OutlinedButton(
+                            onClick = {
+                                actions.disableAppLock()
+                                mainPassword = ""
+                                decoyPassword = ""
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, CinemaColors.Border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = CinemaColors.Inset,
+                                contentColor = CinemaColors.Rose,
+                            ),
+                        ) {
+                            Text(
+                                text = "Disable Lock",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
         }
 

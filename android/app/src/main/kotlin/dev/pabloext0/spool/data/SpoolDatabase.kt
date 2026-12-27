@@ -13,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.pabloext0.spool.link.DEFAULT_HTTPS_PORT
 import dev.pabloext0.spool.link.MediaRoot
 import dev.pabloext0.spool.link.PairedHost
@@ -31,6 +33,8 @@ data class HostEntity(
     val deviceId: String,
     val directWifiAddress: String? = null,
     val manualAddress: String? = null,
+    val awayAddress: String? = null,
+    val awayPort: Int = DEFAULT_HTTPS_PORT,
     val lastSyncedAt: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -44,6 +48,8 @@ data class HostEntity(
         deviceId = deviceId,
         directWifiAddress = directWifiAddress,
         manualAddress = manualAddress,
+        awayAddress = awayAddress,
+        awayPort = awayPort,
     )
 
     companion object {
@@ -57,6 +63,8 @@ data class HostEntity(
             deviceId = host.deviceId,
             directWifiAddress = host.directWifiAddress,
             manualAddress = host.manualAddress,
+            awayAddress = host.awayAddress,
+            awayPort = host.awayPort,
             lastSyncedAt = lastSyncedAt,
             updatedAt = System.currentTimeMillis(),
         )
@@ -200,6 +208,7 @@ data class CacheEntryEntity(
     val sizeBytes: Long,
     val lastAccessedMs: Long,
     val pinned: Boolean,
+    val exportedMediaUri: String? = null,
 )
 
 @Entity(tableName = "app_prefs")
@@ -227,6 +236,14 @@ interface HostDao {
 
     @Query("UPDATE hosts SET address = :address, port = :port, updatedAt = :updatedAt WHERE hostId = :hostId")
     suspend fun updateEndpoint(hostId: String, address: String, port: Int, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE hosts SET awayAddress = :awayAddress, awayPort = :awayPort, updatedAt = :now WHERE hostId = :hostId")
+    suspend fun updateAwayEndpoint(
+        hostId: String,
+        awayAddress: String?,
+        awayPort: Int,
+        now: Long = System.currentTimeMillis(),
+    )
 
     @Query("DELETE FROM hosts WHERE hostId = :hostId")
     suspend fun deleteById(hostId: String)
@@ -307,6 +324,9 @@ interface CacheDao {
     @Query("UPDATE cache_entries SET pinned = :pinned WHERE rowKey = :rowKey")
     suspend fun setPinned(rowKey: String, pinned: Boolean)
 
+    @Query("UPDATE cache_entries SET exportedMediaUri = :uri WHERE rowKey = :rowKey")
+    suspend fun updateExportedMediaUri(rowKey: String, uri: String?)
+
     @Query("DELETE FROM cache_entries WHERE rowKey = :rowKey")
     suspend fun deleteByKey(rowKey: String)
 
@@ -332,7 +352,7 @@ interface AppPrefDao {
         CacheEntryEntity::class,
         AppPrefEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class SpoolDatabase : RoomDatabase() {
@@ -365,6 +385,14 @@ abstract class SpoolDatabase : RoomDatabase() {
     }
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE hosts ADD COLUMN awayAddress TEXT")
+                db.execSQL("ALTER TABLE hosts ADD COLUMN awayPort INTEGER NOT NULL DEFAULT $DEFAULT_HTTPS_PORT")
+                db.execSQL("ALTER TABLE cache_entries ADD COLUMN exportedMediaUri TEXT")
+            }
+        }
+
         @Volatile
         private var instance: SpoolDatabase? = null
 
@@ -375,6 +403,7 @@ abstract class SpoolDatabase : RoomDatabase() {
                     SpoolDatabase::class.java,
                     "spool.db",
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

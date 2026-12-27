@@ -80,7 +80,8 @@ class LocalWifiManager(context: Context) {
         }
     }
 
-    fun activeSocketFactory(): SocketFactory? {
+    fun activeSocketFactory(awayMode: Boolean = false): SocketFactory? {
+        if (awayMode) return null
         val direct = directWifiNetwork
         if (direct != null) return FallbackSocketFactory(direct.socketFactory)
         if (hasActiveVpn()) return null
@@ -88,6 +89,16 @@ class LocalWifiManager(context: Context) {
         if (wifi != null) return FallbackSocketFactory(wifi.socketFactory)
         return null
     }
+
+    fun isAnyNetworkConnected(): Boolean = runCatching {
+        val active = connectivityManager.activeNetwork ?: return@runCatching false
+        val caps = connectivityManager.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(false)
 
     fun hasActiveVpn(): Boolean = runCatching {
         val active = connectivityManager.activeNetwork

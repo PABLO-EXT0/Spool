@@ -52,6 +52,85 @@ object PrivateLanGuard {
         return trimmed
     }
 
+    /**
+     * Checks whether [host] is an IPv4 address in the RFC 6598 CGNAT range
+     * (`100.64.0.0/10`), commonly used by mesh VPNs such as Tailscale.
+     */
+    fun isVpnCgnatIpv4(host: String): Boolean {
+        val raw = host.trim()
+        if (raw.isEmpty()) return false
+        val octets = parseIpv4(raw) ?: return false
+        return octets[0] == 100 && octets[1] in 64..127
+    }
+
+    /**
+     * Validates a host for Away Mode connections: accepts private LAN hosts,
+     * `100.64.0.0/10` CGNAT VPN IPv4 addresses, valid literal IPv4/IPv6 addresses
+     * (excluding unspecified `0.0.0.0` and `::`), or valid DNS hostnames.
+     */
+    fun isValidAwayHost(host: String): Boolean {
+        val raw = host.trim()
+        if (raw.isEmpty()) return false
+        if (raw.contains("://") || raw.contains('/') || raw.any { it.isWhitespace() }) return false
+
+        val unwrapped = if (raw.startsWith("[") && raw.endsWith("]")) {
+            raw.substring(1, raw.length - 1)
+        } else {
+            raw
+        }.lowercase()
+
+        if (unwrapped.isEmpty()) return false
+        if (unwrapped == "0.0.0.0" || unwrapped == "::") return false
+
+        if (isPrivateLanHost(unwrapped, allowEmulatorHost = false)) return true
+        if (isVpnCgnatIpv4(unwrapped)) return true
+
+        // Literal IPv4 (0.0.0.0 already rejected above).
+        if (parseIpv4(unwrapped) != null) return true
+
+        // Literal IPv6 (validated before InetAddress parsing so no DNS lookup occurs).
+        if (unwrapped.contains(':') && IPV6_LITERAL_CHARS.matches(unwrapped)) {
+            val bare = unwrapped.substringBefore('%')
+            val address = runCatching { InetAddress.getByName(bare) }.getOrNull() ?: return false
+            return !address.isAnyLocalAddress
+        }
+
+        // Valid DNS hostname.
+        return isValidDnsHostname(unwrapped)
+    }
+
+    fun requireAllowedHost(
+        host: String,
+        allowAwayHost: Boolean,
+        allowEmulatorHost: Boolean = false,
+    ): String {
+        val trimmed = host.trim()
+        val allowed = if (allowAwayHost) {
+            isValidAwayHost(trimmed)
+        } else {
+            isPrivateLanHost(trimmed, allowEmulatorHost)
+        }
+        require(allowed) {
+            if (allowAwayHost) {
+                "Host is not a permitted away address: $host"
+            } else {
+                "Host is not a permitted private LAN address: $host"
+            }
+        }
+        return trimmed
+    }
+
+    private fun isValidDnsHostname(host: String): Boolean {
+        val normalized = host.removeSuffix(".")
+        if (normalized.isEmpty() || normalized.length > 253) return false
+        if (normalized.contains('[') || normalized.contains(']') || normalized.contains(':')) return false
+        val labels = normalized.split('.')
+        if (!labels.all { MDNS_LABEL.matches(it) }) return false
+        // Reject purely numeric strings such as malformed IPv4 literals (e.g. 999.999.999.999).
+        if (labels.last().all { it in '0'..'9' }) return false
+        return true
+    }
+
     private fun isValidMdnsHost(host: String): Boolean {
         val normalized = host.removeSuffix(".")
         if (!normalized.endsWith(".local")) return false

@@ -54,3 +54,4 @@
 - [x] First signed release publication (`spool-v0.1.0`)
 - [ ] `0.2.0` fixes (QR SVG XML header sanitization + Copy Pairing Link fallback, AppImage persistent `spoold` binary install, physical LAN interface priority)
 - [ ] `0.2.1` fixes (Android `EPERM` socket binding when a VPN is active: `FallbackSocketFactory` + `TRANSPORT_VPN` detection + Wi-Fi/`PrivateLanGuard` preserved)
+- [ ] `0.3.0` fixes (CGNAT/Tailscale VPN interface support in `spool-net` + short-lived per-video stream tickets for `stream`/`remux` playback)

@@ -1,5 +1,6 @@
 package dev.pabloext0.spool.link
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,5 +77,93 @@ class PrivateLanGuardTest {
         for (host in rejected) {
             assertFalse("Expected $host to be rejected", PrivateLanGuard.isPrivateLanHost(host))
         }
+    }
+
+    @Test
+    fun detectsVpnCgnatIpv4Range() {
+        val allowed = listOf(
+            "100.64.0.0",
+            "100.64.0.1",
+            "100.100.100.100",
+            "100.127.255.255",
+        )
+        for (host in allowed) {
+            assertTrue("Expected $host to be CGNAT", PrivateLanGuard.isVpnCgnatIpv4(host))
+        }
+
+        val rejected = listOf(
+            "100.63.255.255",
+            "100.128.0.0",
+            "192.168.1.1",
+            "10.0.0.1",
+            "8.8.8.8",
+            "",
+            "example.com",
+        )
+        for (host in rejected) {
+            assertFalse("Expected $host not to be CGNAT", PrivateLanGuard.isVpnCgnatIpv4(host))
+        }
+    }
+
+    @Test
+    fun acceptsValidAwayHosts() {
+        val allowed = listOf(
+            "192.168.1.42",
+            "10.0.0.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "8.8.8.8",
+            "203.0.113.10",
+            "2001:4860:4860::8888",
+            "[2001:4860:4860::8888]",
+            "desktop.local",
+            "spool.example.com",
+            "my-node.tail1234.ts.net",
+            "home.example.org.",
+        )
+        for (host in allowed) {
+            assertTrue("Expected $host to be valid away host", PrivateLanGuard.isValidAwayHost(host))
+        }
+    }
+
+    @Test
+    fun rejectsInvalidAwayHosts() {
+        val rejected = listOf(
+            "",
+            "   ",
+            "0.0.0.0",
+            "::",
+            "[::]",
+            "https://spool.example.com",
+            "http://100.64.0.1",
+            "spool.example.com/path",
+            "spool.example.com/v1/info",
+            "bad host.example.com",
+            "999.999.999.999",
+            "1.2.3",
+            ".example.com",
+            "a".repeat(254) + ".com",
+        )
+        for (host in rejected) {
+            assertFalse("Expected $host to be rejected as away host", PrivateLanGuard.isValidAwayHost(host))
+        }
+    }
+
+    @Test
+    fun requireAllowedHostRespectsFlag() {
+        assertEquals("192.168.1.10", PrivateLanGuard.requireAllowedHost(" 192.168.1.10 ", allowAwayHost = false))
+        assertEquals("100.64.0.5", PrivateLanGuard.requireAllowedHost("100.64.0.5", allowAwayHost = true))
+        assertEquals("spool.example.com", PrivateLanGuard.requireAllowedHost("spool.example.com", allowAwayHost = true))
+        assertEquals("10.0.2.2", PrivateLanGuard.requireAllowedHost("10.0.2.2", allowAwayHost = false, allowEmulatorHost = true))
+
+        val lanRejected = runCatching {
+            PrivateLanGuard.requireAllowedHost("100.64.0.5", allowAwayHost = false)
+        }
+        assertTrue(lanRejected.exceptionOrNull() is IllegalArgumentException)
+
+        val awayRejected = runCatching {
+            PrivateLanGuard.requireAllowedHost("https://spool.example.com", allowAwayHost = true)
+        }
+        assertTrue(awayRejected.exceptionOrNull() is IllegalArgumentException)
     }
 }

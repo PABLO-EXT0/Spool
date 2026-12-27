@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class LibraryFilter { ALL, AVAILABLE, PINNED, FAVORITES, FOLDERS }
 enum class SortOrder { DATE_DESC, TITLE_ASC, SIZE_DESC, DURATION_DESC }
+enum class AppLockState {
+    UNLOCKED_REAL,
+    UNLOCKED_DECOY,
+    LOCKED,
+}
 
 data class UiVideoItem(
     val id: String,
@@ -34,6 +39,7 @@ data class UiVideoItem(
     val pinned: Boolean,
     val cached: Boolean,
     val localPath: String?,
+    val exportedMediaUri: String? = null,
     val thumbUrl: String?,
     val thumbAuthHeader: String?,
 )
@@ -77,6 +83,17 @@ data class PlaybackState(
     val isRemux: Boolean = false,
     val isOffline: Boolean = false,
     val error: String? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val isLooping: Boolean = false,
+    val isMuted: Boolean = true,
+    val awaitingUnmuteTap: Boolean = true,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
 )
 
 data class AppUpdateState(
@@ -120,6 +137,12 @@ data class SpoolUiState(
     val playback: PlaybackState = PlaybackState(),
     val appUpdate: AppUpdateState = AppUpdateState(),
     val notice: String? = null,
+    val appLockState: AppLockState = AppLockState.UNLOCKED_REAL,
+    val appLockEnabled: Boolean = false,
+    val appLockHasDecoy: Boolean = false,
+    val appLockError: String? = null,
+    val awayMode: Boolean = false,
+    val autoPlayNext: Boolean = true,
 )
 
 interface SpoolActions {
@@ -138,6 +161,27 @@ interface SpoolActions {
     fun closePlayer()
     fun obtainPlayer(): ExoPlayer
     fun openExternalPlayer(video: UiVideoItem)
+    fun togglePlayPause()
+    fun seekTo(positionMs: Long)
+    fun seekBy(deltaMs: Long)
+    fun restartFromBeginning()
+    fun setPlaybackSpeed(speed: Float)
+    fun setLooping(enabled: Boolean)
+    fun unmute()
+    fun toggleMute()
+    fun retryPlayback(forceRemux: Boolean = false)
+    fun playNext()
+    fun playPrevious()
+    fun toggleAutoPlayNext()
+    fun hasNextVideo(): Boolean
+    fun hasPreviousVideo(): Boolean
+    fun unlockApp(password: String)
+    fun lockApp()
+    fun configureAppLock(mainPassword: String, decoyPassword: String?)
+    fun disableAppLock()
+    fun toggleAwayMode()
+    fun updateHostAwayEndpoint(hostId: String, awayAddress: String?, awayPort: Int)
+    fun toggleOfflineMediaVisibility(videoId: String, visible: Boolean)
     fun switchHost(hostId: String)
     fun updateHostEndpointAndSwitch(hostId: String, address: String, port: Int)
     fun removeHost(hostId: String)

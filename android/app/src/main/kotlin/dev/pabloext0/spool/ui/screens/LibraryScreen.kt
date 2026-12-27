@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -107,6 +108,8 @@ fun LibraryScreen(
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
             LibraryHeader(
                 uiState = uiState,
+                onToggleAwayMode = actions::toggleAwayMode,
+                onLockApp = actions::lockApp,
                 onRefresh = actions::refreshLibrary,
                 onNavigateToArchive = onNavigateToArchive,
             )
@@ -376,13 +379,16 @@ fun LibraryScreen(
 @Composable
 private fun LibraryHeader(
     uiState: SpoolUiState,
+    onToggleAwayMode: () -> Unit,
+    onLockApp: () -> Unit,
     onRefresh: () -> Unit,
     onNavigateToArchive: () -> Unit,
 ) {
-    val (connLabel, connDot) = when (uiState.connectionKind) {
-        ConnectionKind.HOME_LAN -> "Home Wi-Fi" to CinemaColors.Emerald
-        ConnectionKind.DIRECT_WIFI -> "Direct Wi-Fi" to CinemaColors.Sky
-        ConnectionKind.OFFLINE -> "Offline" to CinemaColors.Amber
+    val (connLabel, connDot) = when {
+        uiState.awayMode -> "Outside Home" to CinemaColors.Gold
+        uiState.connectionKind == ConnectionKind.HOME_LAN -> "Home Wi-Fi" to CinemaColors.Emerald
+        uiState.connectionKind == ConnectionKind.DIRECT_WIFI -> "Direct Wi-Fi" to CinemaColors.Sky
+        else -> "Offline" to CinemaColors.Amber
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -445,28 +451,32 @@ private fun LibraryHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Local-only badge
+                // One-tap Home Wi-Fi / Outside Home pill
+                val pillBg = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.14f) else CinemaColors.EmeraldBg
+                val pillBorder = if (uiState.awayMode) CinemaColors.Gold.copy(alpha = 0.45f) else CinemaColors.EmeraldBorder
+                val pillColor = if (uiState.awayMode) CinemaColors.Gold else CinemaColors.Emerald
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(CinemaColors.EmeraldBg)
-                        .border(1.dp, CinemaColors.EmeraldBorder, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pillBg)
+                        .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
+                        .clickable(onClick = onToggleAwayMode)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
-                            .background(CinemaColors.Emerald),
+                            .background(pillColor),
                     )
                     Text(
-                        text = "WAN: 0 B",
-                        color = CinemaColors.Emerald,
+                        text = if (uiState.awayMode) "Outside Home" else "Home Wi-Fi",
+                        color = pillColor,
                         fontSize = 10.sp,
-                        style = TabularMono,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
                     )
                 }
 
@@ -483,6 +493,25 @@ private fun LibraryHeader(
                         .clickable(onClick = onNavigateToArchive)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
+
+                // Manual lock button when App Lock is enabled
+                if (uiState.appLockEnabled) {
+                    IconButton(
+                        onClick = onLockApp,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CinemaColors.Card)
+                            .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Lock Spool",
+                            tint = CinemaColors.Muted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
 
                 // Refresh button
                 IconButton(

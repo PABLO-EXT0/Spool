@@ -6,6 +6,7 @@ use spool_core::error::{SpoolError, SpoolResult};
 
 /// Returns true ONLY for:
 /// - RFC1918 IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
+/// - CGNAT shared IPv4 (`100.64.0.0/10`, used by Tailscale/WireGuard VPN interfaces)
 /// - IPv4 link-local (`169.254.0.0/16`)
 /// - IPv4 loopback (`127.0.0.0/8`)
 /// - IPv6 loopback (`::1`)
@@ -20,7 +21,7 @@ pub fn is_private_lan_ip(ip: IpAddr) -> bool {
             if v4.is_unspecified() {
                 return false;
             }
-            v4.is_private() || v4.is_link_local() || v4.is_loopback()
+            v4.is_private() || is_cgnat_ipv4(v4) || v4.is_link_local() || v4.is_loopback()
         }
         IpAddr::V6(v6) => {
             if v6.is_unspecified() {
@@ -37,7 +38,7 @@ pub fn is_private_lan_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// Validates that a listen address is strictly a private LAN / loopback / link-local IP.
+/// Validates that a listen address is strictly a private LAN / CGNAT VPN / loopback / link-local IP.
 pub fn validate_listen_ip(ip: IpAddr) -> SpoolResult<IpAddr> {
     if is_private_lan_ip(ip) {
         Ok(ip)
@@ -51,7 +52,14 @@ pub fn is_rfc1918_ipv4(ip: Ipv4Addr) -> bool {
     ip.is_private()
 }
 
-/// Discovers non-loopback RFC1918 IPv4 addresses on the host without unsafe code.
+/// Returns true if the IPv4 address belongs to CGNAT shared space (`100.64.0.0/10`),
+/// commonly used by Tailscale and WireGuard VPN interfaces.
+pub fn is_cgnat_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 100 && (octets[1] & 0xc0) == 64
+}
+
+/// Discovers non-loopback RFC1918 and CGNAT VPN IPv4 addresses on the host without unsafe code.
 ///
 /// Uses `ip -4 -o addr show` on Linux with a UDP routing-table fallback
 /// (connects without sending any packets).
@@ -66,7 +74,7 @@ pub fn local_lan_ipv4s() -> Vec<Ipv4Addr> {
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for ip in parse_ip_addr_show(&stdout) {
-                if is_rfc1918_ipv4(ip) && seen.insert(ip) {
+                if (is_rfc1918_ipv4(ip) || is_cgnat_ipv4(ip)) && seen.insert(ip) {
                     addrs.push(ip);
                 }
             }
@@ -82,7 +90,7 @@ pub fn local_lan_ipv4s() -> Vec<Ipv4Addr> {
             "172.16.0.1:80",
         ] {
             if let Some(ip) = probe_udp_source_ipv4(target) {
-                if is_rfc1918_ipv4(ip) && seen.insert(ip) {
+                if (is_rfc1918_ipv4(ip) || is_cgnat_ipv4(ip)) && seen.insert(ip) {
                     addrs.push(ip);
                 }
             }

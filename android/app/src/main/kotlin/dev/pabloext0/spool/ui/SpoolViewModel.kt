@@ -11,9 +11,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
 import coil.ImageLoader
+import dev.pabloext0.spool.data.AppLockManager
 import dev.pabloext0.spool.data.ArchiveManager
 import dev.pabloext0.spool.data.CacheEntryEntity
 import dev.pabloext0.spool.data.HostEntity
+import dev.pabloext0.spool.data.LockVerifyResult
 import dev.pabloext0.spool.data.MediaRootEntity
 import dev.pabloext0.spool.data.SpoolDatabase
 import dev.pabloext0.spool.data.SpoolRepository
@@ -45,6 +47,7 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
     private val db = SpoolDatabase.getInstance(application)
     private val repository = SpoolRepository(application, db, wifiManager)
     private val archiveManager = ArchiveManager(application)
+    private val appLockManager = AppLockManager(application)
 
     private val playerController = SpoolPlayerController(
         context = application,
@@ -54,6 +57,9 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
             viewModelScope.launch {
                 repository.syncResume(host, videoId, posMs)
             }
+        },
+        onVideoEnded = {
+            handleVideoEnded()
         },
     )
 
@@ -65,8 +71,16 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         "0.2.0"
     }
 
+    private val initialLockEnabled = appLockManager.isEnabled()
+    private val initialLockHasDecoy = appLockManager.hasDecoy()
+
     private val _uiState = MutableStateFlow(
-        SpoolUiState(appUpdate = AppUpdateState(currentVersion = currentAppVersion)),
+        SpoolUiState(
+            appUpdate = AppUpdateState(currentVersion = currentAppVersion),
+            appLockEnabled = initialLockEnabled,
+            appLockHasDecoy = initialLockHasDecoy,
+            appLockState = if (initialLockEnabled) AppLockState.LOCKED else AppLockState.UNLOCKED_REAL,
+        ),
     )
     override val uiState: StateFlow<SpoolUiState> = _uiState.asStateFlow()
 
@@ -85,7 +99,12 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
 
         viewModelScope.launch {
             val budget = repository.getCacheBudgetGb()
-            _uiState.update { it.copy(cacheBudgetGb = budget) }
+            val awayMode = repository.getAwayMode()
+            _uiState.update { it.copy(cacheBudgetGb = budget, awayMode = awayMode) }
+            _uiState.value.activeHost?.let { host ->
+                currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = awayMode)
+                currentApiClient = repository.buildApiClient(host, awayMode = awayMode)
+            }
         }
 
         viewModelScope.launch {
@@ -148,8 +167,9 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
 
     private fun bindToHost(host: PairedHost) {
         activeHostJob?.cancel()
-        currentOkHttp = repository.buildPinnedOkHttpClient(host)
-        currentApiClient = repository.buildApiClient(host)
+        val awayMode = _uiState.value.awayMode
+        currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = awayMode)
+        currentApiClient = repository.buildApiClient(host, awayMode = awayMode)
 
         activeHostJob = viewModelScope.launch {
             launch {
@@ -211,6 +231,7 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                 pinned = cache?.pinned == true,
                 cached = cache != null,
                 localPath = cache?.filePath,
+                exportedMediaUri = cache?.exportedMediaUri,
                 thumbUrl = if (entity.thumbReady) api?.thumbnailUrl(entity.videoId) else null,
                 thumbAuthHeader = if (entity.thumbReady) authHeader else null,
             )
@@ -412,6 +433,233 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         playerController.openExternalPlayer(video, currentApiClient)
     }
 
+    override fun togglePlayPause() {
+        playerController.togglePlayPause()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        playerController.seekTo(positionMs)
+    }
+
+    override fun seekBy(deltaMs: Long) {
+        playerController.seekBy(deltaMs)
+    }
+
+    override fun restartFromBeginning() {
+        playerController.restartFromBeginning()
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        playerController.setPlaybackSpeed(speed)
+    }
+
+    override fun setLooping(enabled: Boolean) {
+        playerController.setLooping(enabled)
+    }
+
+    override fun unmute() {
+        playerController.unmute()
+    }
+
+    override fun toggleMute() {
+        playerController.toggleMute()
+    }
+
+    override fun retryPlayback(forceRemux: Boolean) {
+        playerController.retryCurrent(forceRemux)
+    }
+
+    private fun currentQueueIndex(): Int {
+        val currentId = _uiState.value.playback.video?.id ?: return -1
+        return _uiState.value.videos.indexOfFirst { it.id == currentId }
+    }
+
+    override fun hasNextVideo(): Boolean {
+        val idx = currentQueueIndex()
+        return idx >= 0 && idx + 1 < _uiState.value.videos.size
+    }
+
+    override fun hasPreviousVideo(): Boolean {
+        val idx = currentQueueIndex()
+        return idx > 0
+    }
+
+    override fun playNext() {
+        val idx = currentQueueIndex()
+        val list = _uiState.value.videos
+        if (idx >= 0 && idx + 1 < list.size) {
+            openVideo(list[idx + 1].id)
+        }
+    }
+
+    override fun playPrevious() {
+        val idx = currentQueueIndex()
+        val list = _uiState.value.videos
+        if (idx > 0 && idx < list.size) {
+            openVideo(list[idx - 1].id)
+        }
+    }
+
+    override fun toggleAutoPlayNext() {
+        _uiState.update { it.copy(autoPlayNext = !it.autoPlayNext) }
+    }
+
+    private fun handleVideoEnded() {
+        if (_uiState.value.autoPlayNext && hasNextVideo()) {
+            playNext()
+        }
+    }
+
+    override fun unlockApp(password: String) {
+        when (appLockManager.verify(password)) {
+            LockVerifyResult.UNLOCKED_REAL -> {
+                _uiState.update {
+                    it.copy(
+                        appLockState = AppLockState.UNLOCKED_REAL,
+                        appLockError = null,
+                    )
+                }
+            }
+
+            LockVerifyResult.UNLOCKED_DECOY -> {
+                playerController.close()
+                _uiState.update {
+                    it.copy(
+                        appLockState = AppLockState.UNLOCKED_DECOY,
+                        appLockError = null,
+                    )
+                }
+            }
+
+            LockVerifyResult.DENIED -> {
+                _uiState.update {
+                    it.copy(
+                        appLockState = AppLockState.LOCKED,
+                        appLockError = "Incorrect password",
+                    )
+                }
+            }
+        }
+    }
+
+    override fun lockApp() {
+        if (!appLockManager.isEnabled()) return
+        playerController.close()
+        _uiState.update {
+            it.copy(
+                appLockState = AppLockState.LOCKED,
+                appLockError = null,
+                notice = null,
+            )
+        }
+    }
+
+    override fun configureAppLock(mainPassword: String, decoyPassword: String?) {
+        runCatching {
+            appLockManager.configure(mainPassword, decoyPassword)
+        }.onSuccess {
+            _uiState.update {
+                it.copy(
+                    appLockEnabled = appLockManager.isEnabled(),
+                    appLockHasDecoy = appLockManager.hasDecoy(),
+                    appLockError = null,
+                    notice = if (appLockManager.hasDecoy()) {
+                        "App lock updated with decoy password"
+                    } else {
+                        "App lock enabled"
+                    },
+                )
+            }
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(appLockError = err.message ?: "Failed to configure app lock")
+            }
+        }
+    }
+
+    override fun disableAppLock() {
+        appLockManager.disable()
+        _uiState.update {
+            it.copy(
+                appLockEnabled = false,
+                appLockHasDecoy = false,
+                appLockState = AppLockState.UNLOCKED_REAL,
+                appLockError = null,
+                notice = "App lock disabled",
+            )
+        }
+    }
+
+    override fun toggleAwayMode() {
+        val next = !_uiState.value.awayMode
+        _uiState.update {
+            it.copy(
+                awayMode = next,
+                notice = if (next) "Switched to Outside Home mode" else "Switched to Home Wi-Fi mode",
+            )
+        }
+        viewModelScope.launch {
+            repository.setAwayMode(next)
+            val host = _uiState.value.activeHost
+            if (host != null) {
+                bindToHost(host)
+            }
+        }
+    }
+
+    override fun updateHostAwayEndpoint(hostId: String, awayAddress: String?, awayPort: Int) {
+        val host = _uiState.value.hosts.firstOrNull { it.hostId == hostId } ?: return
+        val normalized = awayAddress?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            runCatching {
+                repository.updateHostAwayEndpoint(hostId, normalized, awayPort)
+            }.onSuccess {
+                val updated = host.copy(awayAddress = normalized, awayPort = awayPort)
+                _uiState.update { state ->
+                    state.copy(
+                        hosts = state.hosts.map { if (it.hostId == hostId) updated else it },
+                        activeHost = if (state.activeHost?.hostId == hostId) updated else state.activeHost,
+                        notice = if (normalized != null) {
+                            "Saved away address: $normalized:$awayPort"
+                        } else {
+                            "Cleared away address"
+                        },
+                    )
+                }
+                if (_uiState.value.activeHost?.hostId == hostId && _uiState.value.awayMode) {
+                    bindToHost(updated)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(notice = "Invalid away address: ${err.message ?: "check format"}")
+                }
+            }
+        }
+    }
+
+    override fun toggleOfflineMediaVisibility(videoId: String, visible: Boolean) {
+        val host = _uiState.value.activeHost ?: return
+        viewModelScope.launch {
+            runCatching {
+                repository.setOfflineMediaVisibility(host.hostId, videoId, visible)
+            }.onSuccess { uri ->
+                _uiState.update {
+                    it.copy(
+                        notice = if (!uri.isNullOrBlank()) {
+                            "Video exported to Movies/Spool"
+                        } else {
+                            "Video hidden from other apps"
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(notice = "Visibility update failed: ${err.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
     override fun switchHost(hostId: String) {
         val target = _uiState.value.hosts.firstOrNull { it.hostId == hostId } ?: return
         viewModelScope.launch {
@@ -528,8 +776,9 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                     )
                 }
                 _uiState.value.activeHost?.let { host ->
-                    currentOkHttp = repository.buildPinnedOkHttpClient(host)
-                    currentApiClient = repository.buildApiClient(host)
+                    val awayMode = _uiState.value.awayMode
+                    currentOkHttp = repository.buildPinnedOkHttpClient(host, awayMode = awayMode)
+                    currentApiClient = repository.buildApiClient(host, awayMode = awayMode)
                     refreshLibrary()
                 }
             }.onFailure { err ->

@@ -10,7 +10,7 @@ use chrono::Utc;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoBuilder;
 use hyper_util::service::TowerToHyperService;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use spool_core::{
     ApiErrorBody, LibraryQuery, LibrarySyncResponse, PairClaimRequest, PairedDevice,
     ServerInfoResponse, SpoolError, UpdateVideoStateRequest, PROTOCOL_VERSION,
@@ -34,8 +34,20 @@ struct FoldersQuery {
 }
 
 #[derive(Debug, Deserialize)]
+struct StreamQuery {
+    ticket: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct RemuxQuery {
     start_ms: Option<u64>,
+    ticket: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StreamTicketResponse {
+    ticket: String,
+    expires_at: i64,
 }
 
 /// Build the Axum router for the HTTPS v1 Client API.
@@ -47,6 +59,7 @@ pub fn router(state: DaemonState) -> Router {
         .route("/v1/folders", get(get_folders))
         .route("/v1/videos/{id}", get(get_video))
         .route("/v1/videos/{id}/thumb", get(get_video_thumb))
+        .route("/v1/videos/{id}/ticket", post(create_stream_ticket))
         .route("/v1/videos/{id}/stream", get(stream_video))
         .route("/v1/videos/{id}/remux", get(remux_video))
         .route(
@@ -202,6 +215,49 @@ pub(crate) fn authenticate(
     })
 }
 
+fn authenticate_stream_or_bearer(
+    state: &DaemonState,
+    headers: &HeaderMap,
+    video_id: &str,
+    ticket: Option<&str>,
+) -> Result<PairedDevice, Response> {
+    if headers.get(header::AUTHORIZATION).is_some() {
+        return authenticate(state, headers);
+    }
+
+    let Some(raw_ticket) = ticket.filter(|s| !s.is_empty()) else {
+        return Err(error_response(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "missing Authorization header or stream ticket",
+        ));
+    };
+
+    let device_id = state
+        .tickets
+        .validate_ticket(raw_ticket, video_id)
+        .ok_or_else(|| {
+            error_response(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "invalid, expired, or mismatched stream ticket",
+            )
+        })?;
+
+    state
+        .auth
+        .list_devices()
+        .into_iter()
+        .find(|d| d.id == device_id && !d.revoked)
+        .ok_or_else(|| {
+            error_response(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "device revoked or unknown",
+            )
+        })
+}
+
 async fn get_info(State(state): State<DaemonState>) -> Response {
     let roots = match state.db.list_roots() {
         Ok(r) => r,
@@ -344,12 +400,40 @@ async fn get_video_thumb(
     resp
 }
 
-async fn stream_video(
+async fn create_stream_ticket(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
     let device = match authenticate(&state, &headers) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+
+    match state.db.get_video(&id) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return error_response(StatusCode::NOT_FOUND, "not_found", format!("video {id}"))
+        }
+        Err(err) => return spool_error_response(err),
+    }
+
+    let (ticket, expires_at) = state.tickets.issue_ticket(&id, &device.id);
+    (
+        StatusCode::OK,
+        Json(StreamTicketResponse { ticket, expires_at }),
+    )
+        .into_response()
+}
+
+async fn stream_video(
+    State(state): State<DaemonState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<StreamQuery>,
+) -> Response {
+    let device = match authenticate_stream_or_bearer(&state, &headers, &id, query.ticket.as_deref())
+    {
         Ok(d) => d,
         Err(resp) => return resp,
     };
@@ -408,7 +492,8 @@ async fn remux_video(
     AxumPath(id): AxumPath<String>,
     Query(query): Query<RemuxQuery>,
 ) -> Response {
-    let device = match authenticate(&state, &headers) {
+    let device = match authenticate_stream_or_bearer(&state, &headers, &id, query.ticket.as_deref())
+    {
         Ok(d) => d,
         Err(resp) => return resp,
     };
@@ -476,5 +561,277 @@ async fn update_video_state(
     match state.db.update_video_state(&id, &req) {
         Ok(updated) => Json(updated).into_response(),
         Err(err) => spool_error_response(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+
+    use axum::body::Body;
+    use axum::http::{Method, Request};
+    use http_body_util::BodyExt;
+    use spool_auth::AuthStore;
+    use spool_core::{SpoolPaths, VideoAvailability, VideoRecord};
+    use spool_index::{LibraryDb, ThumbGenerator};
+    use spool_media::StreamTracker;
+    use tokio::sync::{Mutex as AsyncMutex, Notify};
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::state::{LogBuffer, StreamTicketStore};
+
+    struct TestEnv {
+        dir: PathBuf,
+        state: DaemonState,
+        device_id: String,
+        bearer: String,
+        video_id: String,
+        other_video_id: String,
+    }
+
+    impl Drop for TestEnv {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn setup_env() -> TestEnv {
+        let dir = std::env::temp_dir().join(format!("spool-ticket-test-{}", Uuid::new_v4()));
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).expect("create media dir");
+        std::fs::write(media_dir.join("clip.mp4"), b"hello-stream-bytes").expect("write clip");
+        std::fs::write(media_dir.join("other.mp4"), b"other-stream-bytes").expect("write other");
+
+        let paths =
+            SpoolPaths::from_dirs(dir.join("data"), dir.join("cache"), dir.join("spoold.sock"));
+        paths.ensure_dirs().expect("ensure dirs");
+
+        let db = LibraryDb::open(&paths.db_path).expect("open db");
+        let root = db.add_root(&media_dir, Some("Test")).expect("add root");
+        let now = Utc::now().timestamp();
+
+        let video_id = "vid-1".to_string();
+        let other_video_id = "vid-2".to_string();
+        for (id, file_name, size) in [
+            (&video_id, "clip.mp4", 18u64),
+            (&other_video_id, "other.mp4", 18u64),
+        ] {
+            db.upsert_video(&VideoRecord {
+                id: id.clone(),
+                root_id: root.id.clone(),
+                rel_path: file_name.to_string(),
+                folder: String::new(),
+                title: file_name.to_string(),
+                file_name: file_name.to_string(),
+                file_size: size,
+                mtime_secs: now,
+                duration_ms: Some(1000),
+                width: Some(1280),
+                height: Some(720),
+                container: "mp4".to_string(),
+                video_codec: Some("h264".to_string()),
+                audio_codec: Some("aac".to_string()),
+                needs_remux: false,
+                thumb_ready: false,
+                favorite: false,
+                resume_ms: 0,
+                last_played_at: None,
+                availability: VideoAvailability::Available,
+                added_at: now,
+                updated_at: now,
+            })
+            .expect("upsert video");
+        }
+
+        let auth = Arc::new(
+            AuthStore::load_or_create(&paths.identity_path, &[IpAddr::V4(Ipv4Addr::LOCALHOST)])
+                .expect("auth store"),
+        );
+        let pairing = auth
+            .start_pairing("127.0.0.1", 7433)
+            .expect("start pairing");
+        let claim = auth
+            .claim_pairing(PairClaimRequest {
+                one_time_token: pairing.one_time_token,
+                sas_code: pairing.sas_code,
+                device_name: "Test Phone".to_string(),
+                device_public_key_b64: "dGVzdC1wdWJrZXk=".to_string(),
+            })
+            .expect("claim pairing");
+
+        let state = DaemonState {
+            paths: paths.clone(),
+            db,
+            auth,
+            tickets: Arc::new(StreamTicketStore::new()),
+            tracker: StreamTracker::new(),
+            thumbs: ThumbGenerator::with_default_concurrency(paths.thumbs_dir),
+            watcher: Arc::new(Mutex::new(None)),
+            mdns_active: Arc::new(AtomicBool::new(false)),
+            direct_wifi_active: Arc::new(AtomicBool::new(false)),
+            scanning: Arc::new(AtomicBool::new(false)),
+            scan_lock: Arc::new(AsyncMutex::new(())),
+            thumb_notify: Arc::new(Notify::new()),
+            listen_addresses: vec!["127.0.0.1".to_string()],
+            https_port: 7433,
+            pairing_host: "127.0.0.1".to_string(),
+            logs: LogBuffer::new(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        };
+
+        TestEnv {
+            dir,
+            state,
+            device_id: claim.device_id,
+            bearer: claim.bearer_token,
+            video_id,
+            other_video_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_and_use_stream_ticket() {
+        let env = setup_env();
+        let app = router(env.state.clone());
+
+        // Creating a ticket without Bearer fails with 401.
+        let unauth_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/v1/videos/{}/ticket", env.video_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Creating a ticket for a nonexistent video returns 404.
+        let missing_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/videos/does-not-exist/ticket")
+                    .header(header::AUTHORIZATION, format!("Bearer {}", env.bearer))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+
+        // Creating a ticket with valid Bearer succeeds with 200.
+        let create_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/v1/videos/{}/ticket", env.video_id))
+                    .header(header::AUTHORIZATION, format!("Bearer {}", env.bearer))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::OK);
+        let body = create_resp.into_body().collect().await.unwrap().to_bytes();
+        let ticket_resp: StreamTicketResponse = serde_json::from_slice(&body).unwrap();
+        assert!(!ticket_resp.ticket.is_empty());
+        assert!(ticket_resp.expires_at > Utc::now().timestamp());
+
+        // Streaming with the valid ticket returns 200 and the video bytes.
+        let stream_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/v1/videos/{}/stream?ticket={}",
+                        env.video_id, ticket_resp.ticket
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stream_resp.status(), StatusCode::OK);
+        let stream_bytes = stream_resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&stream_bytes[..], b"hello-stream-bytes");
+
+        // Reusing the ticket for a different video ID returns 401.
+        let wrong_vid_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/v1/videos/{}/stream?ticket={}",
+                        env.other_video_id, ticket_resp.ticket
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wrong_vid_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Invalid ticket returns 401.
+        let invalid_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/v1/videos/{}/stream?ticket=bogus", env.video_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Expired ticket returns 401.
+        let (expired_ticket, _) =
+            env.state
+                .tickets
+                .issue_ticket_with_ttl(&env.video_id, &env.device_id, -1);
+        let expired_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/v1/videos/{}/stream?ticket={}",
+                        env.video_id, expired_ticket
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(expired_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Ticket for a revoked device returns 401.
+        env.state.auth.revoke_device(&env.device_id).unwrap();
+        let revoked_resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/v1/videos/{}/stream?ticket={}",
+                        env.video_id, ticket_resp.ticket
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(revoked_resp.status(), StatusCode::UNAUTHORIZED);
     }
 }

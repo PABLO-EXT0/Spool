@@ -1,6 +1,11 @@
 package dev.pabloext0.spool.data
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
@@ -40,6 +45,11 @@ class SpoolRepository(
     private val appContext = context.applicationContext
     private val offlineDir: File = File(appContext.filesDir, "offline").apply { mkdirs() }
     private val thumbCacheDir: File = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
+
+    init {
+        runCatching { File(offlineDir, ".nomedia").createNewFile() }
+        runCatching { File(thumbCacheDir, ".nomedia").createNewFile() }
+    }
 
     private val activeOkHttpRef = AtomicReference<OkHttpClient>(OkHttpClient())
     private val activeBearerRef = AtomicReference<String?>(null)
@@ -101,10 +111,33 @@ class SpoolRepository(
         enforceCacheBudget(clamped)
     }
 
-    fun buildPinnedOkHttpClient(host: PairedHost): OkHttpClient {
+    suspend fun getAwayMode(): Boolean = withContext(Dispatchers.IO) {
+        db.appPrefDao().get(PREF_AWAY_MODE)?.toBooleanStrictOrNull() ?: false
+    }
+
+    suspend fun setAwayMode(enabled: Boolean) = withContext(Dispatchers.IO) {
+        db.appPrefDao().put(AppPrefEntity(PREF_AWAY_MODE, enabled.toString()))
+    }
+
+    suspend fun updateHostAwayEndpoint(
+        hostId: String,
+        awayAddress: String?,
+        awayPort: Int,
+    ) = withContext(Dispatchers.IO) {
+        require(awayPort in 1..65535) { "Away port must be in 1..65535" }
+        val normalized = awayAddress?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalized != null) {
+            require(PrivateLanGuard.isValidAwayHost(normalized)) {
+                "Invalid away host address or hostname: $normalized"
+            }
+        }
+        db.hostDao().updateAwayEndpoint(hostId, normalized, awayPort)
+    }
+
+    fun buildPinnedOkHttpClient(host: PairedHost, awayMode: Boolean = false): OkHttpClient {
         val client = PinnedTlsClient.buildPinnedClient(
             expectedFingerprintSha256 = host.certFingerprintSha256,
-            socketFactory = wifiManager.activeSocketFactory(),
+            socketFactory = wifiManager.activeSocketFactory(awayMode = awayMode),
             connectTimeoutMs = 5_000,
             readTimeoutMs = 30_000,
         )
@@ -117,13 +150,21 @@ class SpoolRepository(
         host: PairedHost,
         overrideAddress: String? = null,
         overridePort: Int? = null,
+        awayMode: Boolean = false,
     ): SpoolApiClient {
-        val okHttp = buildPinnedOkHttpClient(host)
+        val okHttp = buildPinnedOkHttpClient(host, awayMode = awayMode)
+        val targetHost = overrideAddress ?: if (awayMode) {
+            host.awayAddress?.takeIf { it.isNotBlank() } ?: host.address
+        } else {
+            host.address
+        }
+        val targetPort = overridePort ?: if (awayMode) host.awayPort else host.port
         return SpoolApiClient(
-            host = overrideAddress ?: host.address,
-            port = overridePort ?: host.port,
+            host = targetHost,
+            port = targetPort,
             client = okHttp,
             bearerToken = host.bearerToken,
+            allowAwayHost = awayMode,
         )
     }
 
@@ -137,7 +178,7 @@ class SpoolRepository(
 
     suspend fun syncHost(host: PairedHost): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val api = buildApiClient(host)
+            val api = buildApiClient(host, awayMode = getAwayMode())
             val entity = db.hostDao().getById(host.hostId)
             val since = entity?.lastSyncedAt?.takeIf { it > 0L }
 
@@ -271,7 +312,7 @@ class SpoolRepository(
             val next = !current.favorite
             db.videoDao().updateFavorite(host.hostId, videoId, next)
             runCatching {
-                buildApiClient(host).updateVideoState(
+                buildApiClient(host, awayMode = getAwayMode()).updateVideoState(
                     videoId = videoId,
                     update = UpdateVideoStateRequest(favorite = next),
                 )
@@ -285,7 +326,7 @@ class SpoolRepository(
             val clamped = positionMs.coerceAtLeast(0L)
             db.videoDao().updateResume(host.hostId, videoId, clamped, now)
             runCatching {
-                buildApiClient(host).updateVideoState(
+                buildApiClient(host, awayMode = getAwayMode()).updateVideoState(
                     videoId = videoId,
                     update = UpdateVideoStateRequest(resumeMs = clamped, lastPlayedAt = now),
                 )
@@ -340,7 +381,7 @@ class SpoolRepository(
         }
         evictEntries(plan.toEvict)
 
-        val api = buildApiClient(host)
+        val api = buildApiClient(host, awayMode = getAwayMode())
         val okHttp = activeOkHttpRef.get()
         val request = Request.Builder()
             .url(api.streamUrl(video.videoId))
@@ -406,6 +447,83 @@ class SpoolRepository(
         db.cacheDao().touch(rowKey, System.currentTimeMillis())
     }
 
+    suspend fun setOfflineMediaVisibility(
+        hostId: String,
+        videoId: String,
+        visible: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
+        val rowKey = VideoEntity.keyFor(hostId, videoId)
+        val entry = db.cacheDao().get(hostId, videoId) ?: return@withContext null
+        val resolver = appContext.contentResolver
+
+        if (!visible) {
+            val existingUri = entry.exportedMediaUri
+            if (!existingUri.isNullOrBlank()) {
+                runCatching { resolver.delete(Uri.parse(existingUri), null, null) }
+            }
+            db.cacheDao().updateExportedMediaUri(rowKey, null)
+            return@withContext null
+        }
+
+        if (!entry.exportedMediaUri.isNullOrBlank()) {
+            return@withContext entry.exportedMediaUri
+        }
+
+        val sourceFile = File(entry.filePath)
+        if (!sourceFile.exists()) {
+            throw IOException("Offline video file not found")
+        }
+
+        val video = db.videoDao().getById(hostId, videoId)
+        val ext = sourceFile.extension.ifBlank { "mp4" }.lowercase()
+        val displayName = buildString {
+            append((video?.title ?: videoId).replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").trim().ifBlank { videoId })
+            if (!endsWith(".$ext", ignoreCase = true)) {
+                append(".$ext")
+            }
+        }
+        val mimeType = when (ext) {
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            else -> "video/mp4"
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Video.Media.MIME_TYPE, mimeType)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Spool")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+        }
+
+        val targetUri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Failed to create MediaStore entry")
+
+        try {
+            resolver.openOutputStream(targetUri)?.use { output ->
+                sourceFile.inputStream().use { input ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: throw IOException("Failed to open MediaStore output stream")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                }
+                resolver.update(targetUri, doneValues, null, null)
+            }
+        } catch (e: Exception) {
+            runCatching { resolver.delete(targetUri, null, null) }
+            throw e
+        }
+
+        val uriString = targetUri.toString()
+        db.cacheDao().updateExportedMediaUri(rowKey, uriString)
+        uriString
+    }
+
     private suspend fun enforceCacheBudget(budgetGb: Int) {
         val budgetBytes = budgetGb.toLong() * BYTES_PER_GB
         val entries = db.cacheDao().getAll().map {
@@ -447,6 +565,7 @@ class SpoolRepository(
     companion object {
         const val PREF_ACTIVE_HOST_ID = "active_host_id"
         const val PREF_CACHE_BUDGET_GB = "cache_budget_gb"
+        const val PREF_AWAY_MODE = "away_mode"
         const val DEFAULT_CACHE_BUDGET_GB = 12
         private const val BYTES_PER_GB = 1024L * 1024L * 1024L
     }

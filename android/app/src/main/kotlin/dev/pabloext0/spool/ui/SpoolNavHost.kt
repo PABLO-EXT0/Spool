@@ -45,8 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.pabloext0.spool.link.ConnectionKind
 import dev.pabloext0.spool.ui.screens.ArchiveScreen
 import dev.pabloext0.spool.ui.screens.LibraryScreen
+import dev.pabloext0.spool.ui.screens.LockScreen
 import dev.pabloext0.spool.ui.screens.OfflineScreen
 import dev.pabloext0.spool.ui.screens.PairingScreen
 import dev.pabloext0.spool.ui.screens.PlayerScreen
@@ -64,11 +66,53 @@ private enum class SpoolTab(
 }
 
 @Composable
-fun SpoolNavHost(actions: SpoolActions) {
+fun SpoolNavHost(
+    actions: SpoolActions,
+    isInPipMode: Boolean = false,
+    onEnterPip: () -> Unit = {},
+) {
     val uiState by actions.uiState.collectAsStateWithLifecycle()
     var currentTab by rememberSaveable { mutableStateOf(SpoolTab.LIBRARY) }
 
-    val isPlaying = uiState.playback.video != null
+    if (uiState.appLockState == AppLockState.LOCKED) {
+        LockScreen(
+            uiState = uiState,
+            onUnlock = actions::unlockApp,
+        )
+        return
+    }
+
+    val displayState = if (uiState.appLockState == AppLockState.UNLOCKED_DECOY) {
+        uiState.copy(
+            activeHost = null,
+            hosts = emptyList(),
+            connectionKind = ConnectionKind.OFFLINE,
+            statusMessage = "Pair your PC to browse your library",
+            isSyncing = false,
+            videos = emptyList(),
+            continueWatching = emptyList(),
+            folders = emptyList(),
+            roots = emptyList(),
+            totalVideoCount = 0,
+            pinnedBytes = 0L,
+            cachedUnpinnedBytes = 0L,
+            pinnedVideos = emptyList(),
+            discoveredHosts = emptyList(),
+            archiveCandidates = emptyList(),
+            archiveDestRootId = null,
+            archiveBusy = false,
+            archiveProgressText = "",
+            archiveReport = null,
+            backupConfirmed = false,
+            playback = PlaybackState(),
+            notice = null,
+            appLockState = AppLockState.UNLOCKED_DECOY,
+        )
+    } else {
+        uiState
+    }
+
+    val isPlaying = displayState.playback.video != null
 
     Box(
         modifier = Modifier
@@ -77,8 +121,10 @@ fun SpoolNavHost(actions: SpoolActions) {
     ) {
         if (isPlaying) {
             PlayerScreen(
-                uiState = uiState,
+                uiState = displayState,
                 actions = actions,
+                isInPipMode = isInPipMode,
+                onEnterPip = onEnterPip,
             )
         } else {
             Column(
@@ -93,24 +139,24 @@ fun SpoolNavHost(actions: SpoolActions) {
                 ) {
                     when (currentTab) {
                         SpoolTab.LIBRARY -> LibraryScreen(
-                            uiState = uiState,
+                            uiState = displayState,
                             actions = actions,
                             onNavigateToDevices = { currentTab = SpoolTab.DEVICES },
                             onNavigateToArchive = { currentTab = SpoolTab.ARCHIVE },
                         )
 
                         SpoolTab.OFFLINE -> OfflineScreen(
-                            uiState = uiState,
+                            uiState = displayState,
                             actions = actions,
                         )
 
                         SpoolTab.ARCHIVE -> ArchiveScreen(
-                            uiState = uiState,
+                            uiState = displayState,
                             actions = actions,
                         )
 
                         SpoolTab.DEVICES -> PairingScreen(
-                            uiState = uiState,
+                            uiState = displayState,
                             actions = actions,
                         )
                     }
@@ -124,7 +170,7 @@ fun SpoolNavHost(actions: SpoolActions) {
         }
 
         // Dismissible subtle notice banner
-        val notice = uiState.notice
+        val notice = displayState.notice
         if (!notice.isNullOrBlank()) {
             NoticeBanner(
                 message = notice,
