@@ -333,7 +333,11 @@ class SpoolRepository(
             }
         }
 
-    suspend fun togglePin(host: PairedHost, videoId: String): Result<Boolean> =
+    suspend fun togglePin(
+        host: PairedHost,
+        videoId: String,
+        onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
+    ): Result<Boolean> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val rowKey = VideoEntity.keyFor(host.hostId, videoId)
@@ -350,7 +354,7 @@ class SpoolRepository(
                 // Not yet cached locally — download atomically and mark pinned.
                 val video = db.videoDao().getById(host.hostId, videoId)
                     ?: throw IOException("Video not found locally")
-                downloadToOfflineCache(host, video, pinned = true)
+                downloadToOfflineCache(host, video, pinned = true, onProgress = onProgress)
                 true
             }
         }
@@ -359,6 +363,7 @@ class SpoolRepository(
         host: PairedHost,
         video: VideoEntity,
         pinned: Boolean,
+        onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
     ): File = withContext(Dispatchers.IO) {
         val rowKey = VideoEntity.keyFor(host.hostId, video.videoId)
         val safeName = sha256Short(rowKey) + "." + video.container.ifBlank { "mp4" }.lowercase()
@@ -396,6 +401,9 @@ class SpoolRepository(
                     throw IOException("Offline download failed with HTTP ${response.code}")
                 }
                 val body = response.body ?: throw IOException("Empty response body")
+                val totalBytes = body.contentLength().takeIf { it > 0L } ?: video.fileSize
+                var lastReportedBytes = 0L
+                onProgress?.invoke(0L, totalBytes)
                 body.byteStream().use { input ->
                     partFile.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -404,9 +412,14 @@ class SpoolRepository(
                             if (read <= 0) break
                             output.write(buffer, 0, read)
                             bytesWritten += read
+                            if (bytesWritten - lastReportedBytes >= 256L * 1024L || (totalBytes > 0L && bytesWritten >= totalBytes)) {
+                                lastReportedBytes = bytesWritten
+                                onProgress?.invoke(bytesWritten, totalBytes)
+                            }
                         }
                     }
                 }
+                onProgress?.invoke(bytesWritten, totalBytes.coerceAtLeast(bytesWritten))
             }
             if (!partFile.renameTo(finalFile)) {
                 partFile.copyTo(finalFile, overwrite = true)

@@ -368,6 +368,7 @@ fun LibraryScreen(
                     VideoGridCard(
                         video = video,
                         connectionKind = uiState.connectionKind,
+                        downloadProgress = uiState.offlineDownloads[video.id],
                         actions = actions,
                     )
                 }
@@ -766,6 +767,7 @@ private fun ContinueWatchingCard(
 private fun VideoGridCard(
     video: UiVideoItem,
     connectionKind: ConnectionKind,
+    downloadProgress: dev.pabloext0.spool.ui.OfflineDownloadProgress? = null,
     actions: SpoolActions,
 ) {
     val badge = resolveAvailabilityBadge(video, connectionKind)
@@ -826,8 +828,12 @@ private fun VideoGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "${formatResolution(video.width, video.height)} · ${formatBytes(video.fileSize)}",
-                    color = CinemaColors.Muted,
+                    text = if (downloadProgress != null) {
+                        "Offline ${downloadProgress.percent}%"
+                    } else {
+                        "${formatResolution(video.width, video.height)} · ${formatBytes(video.fileSize)}"
+                    },
+                    color = if (downloadProgress != null) CinemaColors.Gold else CinemaColors.Muted,
                     fontSize = 10.sp,
                     style = TabularMono,
                     maxLines = 1,
@@ -837,12 +843,27 @@ private fun VideoGridCard(
                 Icon(
                     imageVector = if (video.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                     contentDescription = if (video.pinned) "Unpin offline copy" else "Pin offline",
-                    tint = if (video.pinned) CinemaColors.Emerald else CinemaColors.Muted,
+                    tint = when {
+                        downloadProgress != null -> CinemaColors.Gold
+                        video.pinned -> CinemaColors.Emerald
+                        else -> CinemaColors.Muted
+                    },
                     modifier = Modifier
                         .size(18.dp)
                         .clip(CircleShape)
-                        .clickable { actions.togglePin(video.id) }
+                        .clickable(enabled = downloadProgress == null) { actions.togglePin(video.id) }
                         .padding(1.dp),
+                )
+            }
+            if (downloadProgress != null) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { downloadProgress.fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = CinemaColors.Gold,
+                    trackColor = CinemaColors.Border,
                 )
             }
         }

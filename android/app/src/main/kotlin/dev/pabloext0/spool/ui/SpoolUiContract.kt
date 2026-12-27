@@ -96,6 +96,18 @@ data class PlaybackState(
     val videoHeight: Int = 0,
 )
 
+data class OfflineDownloadProgress(
+    val videoId: String,
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val percent: Int
+        get() = (fraction * 100f).toInt().coerceIn(0, 100)
+}
+
 data class AppUpdateState(
     val currentVersion: String = "0.2.0",
     val checking: Boolean = false,
@@ -125,6 +137,7 @@ data class SpoolUiState(
     val pinnedBytes: Long = 0L,
     val cachedUnpinnedBytes: Long = 0L,
     val pinnedVideos: List<UiVideoItem> = emptyList(),
+    val offlineDownloads: Map<String, OfflineDownloadProgress> = emptyMap(),
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val pairingBusy: Boolean = false,
     val pairingError: String? = null,

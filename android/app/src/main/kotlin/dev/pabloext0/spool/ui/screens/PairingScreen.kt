@@ -57,6 +57,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import dev.pabloext0.spool.link.DEFAULT_HTTPS_PORT
 import dev.pabloext0.spool.link.PairedHost
 import dev.pabloext0.spool.ui.DiscoveredHost
+import dev.pabloext0.spool.ui.AppLockState
 import dev.pabloext0.spool.ui.SpoolActions
 import dev.pabloext0.spool.ui.SpoolUiState
 import dev.pabloext0.spool.ui.theme.CinemaColors
@@ -559,8 +560,8 @@ fun PairingScreen(
             }
         }
 
-        // App Lock Card
-        item(key = "app_lock_card") {
+        // App Lock Card (never shown inside the decoy app)
+        if (uiState.appLockState != AppLockState.UNLOCKED_DECOY) item(key = "app_lock_card") {
             var mainPassword by rememberSaveable { mutableStateOf("") }
             var decoyPassword by rememberSaveable { mutableStateOf("") }
             Column(

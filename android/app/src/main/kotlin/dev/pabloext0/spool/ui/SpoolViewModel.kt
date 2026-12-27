@@ -93,9 +93,27 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
     private var activeHostJob: kotlinx.coroutines.Job? = null
     private var currentApiClient: SpoolApiClient? = null
     private var currentOkHttp: okhttp3.OkHttpClient? = null
+    private var lastInteractionElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+    private var backgroundedAtElapsedMs: Long? = null
 
     init {
         wifiManager.startMonitoring()
+
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(10_000L)
+                val state = _uiState.value
+                if (state.appLockEnabled &&
+                    state.appLockState != AppLockState.LOCKED &&
+                    !state.playback.isPlaying
+                ) {
+                    val idleMs = android.os.SystemClock.elapsedRealtime() - lastInteractionElapsedMs
+                    if (idleMs >= 120_000L) {
+                        lockApp()
+                    }
+                }
+            }
+        }
 
         viewModelScope.launch {
             val budget = repository.getCacheBudgetGb()
@@ -379,9 +397,43 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
 
     override fun togglePin(videoId: String) {
         val host = _uiState.value.activeHost ?: return
+        if (_uiState.value.offlineDownloads.containsKey(videoId)) return
+        val expectedSize = _uiState.value.videos.firstOrNull { it.id == videoId }?.fileSize
+            ?: _uiState.value.pinnedVideos.firstOrNull { it.id == videoId }?.fileSize
+            ?: _uiState.value.playback.video?.takeIf { it.id == videoId }?.fileSize
+            ?: 0L
         viewModelScope.launch {
-            _uiState.update { it.copy(notice = "Updating offline pin...") }
-            val result = repository.togglePin(host, videoId)
+            _uiState.update { state ->
+                state.copy(
+                    notice = "Updating offline pin...",
+                    offlineDownloads = state.offlineDownloads + (
+                        videoId to OfflineDownloadProgress(
+                            videoId = videoId,
+                            bytesDownloaded = 0L,
+                            totalBytes = expectedSize,
+                        )
+                    ),
+                )
+            }
+            val result = try {
+                repository.togglePin(host, videoId) { written, total ->
+                    _uiState.update { state ->
+                        state.copy(
+                            offlineDownloads = state.offlineDownloads + (
+                                videoId to OfflineDownloadProgress(
+                                    videoId = videoId,
+                                    bytesDownloaded = written,
+                                    totalBytes = total.coerceAtLeast(written),
+                                )
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                _uiState.update { state ->
+                    state.copy(offlineDownloads = state.offlineDownloads - videoId)
+                }
+            }
             result.onSuccess { pinned ->
                 _uiState.update {
                     it.copy(notice = if (pinned) "Pinned for offline playback" else "Unpinned from offline cache")
@@ -1064,6 +1116,27 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
                     )
                 }
             }
+        }
+    }
+
+    fun recordUserActivity() {
+        lastInteractionElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun onAppBackgrounded() {
+        backgroundedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun onAppForegrounded() {
+        val bgAt = backgroundedAtElapsedMs
+        backgroundedAtElapsedMs = null
+        if (_uiState.value.appLockEnabled &&
+            bgAt != null &&
+            (android.os.SystemClock.elapsedRealtime() - bgAt) >= 120_000L
+        ) {
+            lockApp()
+        } else if (_uiState.value.appLockState != AppLockState.LOCKED) {
+            lastInteractionElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
     }
 

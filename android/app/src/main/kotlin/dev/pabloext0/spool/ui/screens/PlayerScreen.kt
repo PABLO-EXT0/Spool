@@ -305,6 +305,51 @@ fun PlayerScreen(
     }
 
     Column(modifier = rootModifier) {
+        // Dedicated Cinema Sheet top bar above the video in non-fullscreen mode
+        // so the video frame is never overlapped by the title / back UI.
+        if (!isFullscreen && !isInPipMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CinemaColors.Ground)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(
+                    onClick = actions::closePlayer,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to library",
+                        tint = CinemaColors.Text,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    text = video.title,
+                    color = CinemaColors.Text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${formatResolution(video.width, video.height)} · ${video.container.uppercase()}",
+                    color = CinemaColors.Muted,
+                    fontSize = 10.sp,
+                    style = TabularMono,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaColors.Card)
+                        .border(1.dp, CinemaColors.Border, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+            }
+        }
+
         // Video viewport
         val viewportModifier = when {
             isInPipMode || isFullscreen -> Modifier
@@ -587,7 +632,7 @@ fun PlayerScreen(
                     exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = if (isFullscreen) 18.dp else 12.dp),
+                        .padding(top = if (isFullscreen) 56.dp else 14.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -673,7 +718,7 @@ fun PlayerScreen(
                                 vertical = if (isFullscreen) 12.dp else 6.dp,
                             ),
                     ) {
-                        // Top HUD bar
+                        // Top HUD bar (Back + title only in fullscreen; inline mode has a dedicated header bar above the video)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -681,33 +726,33 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            IconButton(
-                                onClick = {
-                                    if (isFullscreen) {
+                            if (isFullscreen) {
+                                IconButton(
+                                    onClick = {
                                         isFullscreen = false
                                         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                    } else {
-                                        actions.closePlayer()
-                                    }
-                                },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp),
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Exit fullscreen",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Text(
+                                    text = video.title,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                            } else {
+                                androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
                             }
-                            Text(
-                                text = video.title,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
                             // Mute toggle
                             IconButton(
                                 onClick = { actions.toggleMute() },
@@ -1163,12 +1208,14 @@ private fun PlayerMetadataSheet(
         }
 
         // Pin & Favorite
+        val activeDownload = uiState.offlineDownloads[video.id]
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
                 onClick = { actions.togglePin(video.id) },
+                enabled = activeDownload == null,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(
@@ -1178,6 +1225,8 @@ private fun PlayerMetadataSheet(
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = if (video.pinned) CinemaColors.EmeraldBg else CinemaColors.Card,
                     contentColor = if (video.pinned) CinemaColors.Emerald else CinemaColors.Text,
+                    disabledContainerColor = CinemaColors.Card,
+                    disabledContentColor = CinemaColors.Gold,
                 ),
             ) {
                 Icon(
@@ -1186,7 +1235,11 @@ private fun PlayerMetadataSheet(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = if (video.pinned) " Pinned" else " Pin Offline",
+                    text = when {
+                        activeDownload != null -> " Downloading ${activeDownload.percent}%"
+                        video.pinned -> " Pinned"
+                        else -> " Pin Offline"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 )
@@ -1214,6 +1267,46 @@ private fun PlayerMetadataSheet(
                     text = if (video.favorite) " Favorited" else " Favorite",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        if (activeDownload != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CinemaColors.Card)
+                    .border(1.dp, CinemaColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Saving offline (${activeDownload.percent}%)",
+                        color = CinemaColors.Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "${formatBytes(activeDownload.bytesDownloaded)} / ${formatBytes(activeDownload.totalBytes)}",
+                        color = CinemaColors.Muted,
+                        fontSize = 10.sp,
+                        style = TabularMono,
+                    )
+                }
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { activeDownload.fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = CinemaColors.Gold,
+                    trackColor = CinemaColors.Border,
                 )
             }
         }
