@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export LC_ALL=C
+export PATH="${PATH:-/usr/local/bin:/usr/bin:/bin}:/usr/sbin:/sbin"
+
 # Spool isolated relay installer.
 # Installs ONLY Spool's own spool-relay user, config, binary, systemd unit, and
 # single TCP firewall rule (47821..47830). Never touches Backseat or Underpass.
@@ -206,12 +209,12 @@ systemctl daemon-reload >/dev/null 2>&1 || fail "daemon_reload_failed"
 systemctl enable spool-relay.service >/dev/null 2>&1 || fail "enable_failed"
 systemctl restart spool-relay.service >/dev/null 2>&1 || fail "start_failed"
 
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if systemctl is-active --quiet spool-relay.service >/dev/null 2>&1; then
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    sleep 0.5
+    if systemctl is-active --quiet spool-relay.service >/dev/null 2>&1 && ! port_is_free "$CHOSEN_PORT"; then
         echo "port ${CHOSEN_PORT}"
         exit 0
     fi
-    sleep 0.5
 done
 journalctl -u spool-relay.service -n 5 --no-pager >&2 || true
 fail "service_not_active"

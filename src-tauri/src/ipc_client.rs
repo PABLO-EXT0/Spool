@@ -93,17 +93,32 @@ impl IpcClient {
             #[cfg(target_os = "linux")]
             if let Ok(status) = self.get_status().await {
                 if status.version != env!("CARGO_PKG_VERSION") {
-                    let restarted_via_systemd = Command::new("systemctl")
+                    let systemd_managed = Command::new("systemctl")
                         .args(["--user", "is-active", "--quiet", "spool-daemon.service"])
                         .status()
                         .map(|s| s.success())
                         .unwrap_or(false)
-                        && Command::new("systemctl")
+                        || Command::new("systemctl")
+                            .args(["--user", "is-enabled", "--quiet", "spool-daemon.service"])
+                            .status()
+                            .map(|s| s.success())
+                            .unwrap_or(false);
+
+                    let mut restarted = false;
+                    if systemd_managed {
+                        // Kill any stale detached spoold first so the systemd unit can bind cleanly.
+                        let _ = Command::new("systemctl")
+                            .args(["--user", "stop", "spool-daemon.service"])
+                            .status();
+                        let _ = Command::new("kill").arg(status.pid.to_string()).status();
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        restarted = Command::new("systemctl")
                             .args(["--user", "restart", "spool-daemon.service"])
                             .status()
                             .map(|s| s.success())
                             .unwrap_or(false);
-                    if !restarted_via_systemd {
+                    }
+                    if !restarted {
                         let _ = Command::new("kill").arg(status.pid.to_string()).status();
                         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                         let _ = spawn_detached(&bin);

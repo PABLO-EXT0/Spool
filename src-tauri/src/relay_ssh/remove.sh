@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export LC_ALL=C
+export PATH="${PATH:-/usr/local/bin:/usr/bin:/bin}:/usr/sbin:/sbin"
+
 # Spool isolated relay uninstaller.
 # Removes ONLY Spool's spool-relay service, binary, config, and recorded port rule.
 # Never touches Backseat or Underpass.
