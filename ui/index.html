@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Spool</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true" focusable="false">
+            <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" stroke-width="2" />
+            <circle cx="14" cy="14" r="3.5" fill="none" stroke="#eab34a" stroke-width="2" />
+            <circle cx="14" cy="7.2" r="1.4" fill="currentColor" />
+            <circle cx="14" cy="20.8" r="1.4" fill="currentColor" />
+            <circle cx="7.2" cy="14" r="1.4" fill="currentColor" />
+            <circle cx="20.8" cy="14" r="1.4" fill="currentColor" />
+          </svg>
+          <span class="brand-name">Spool</span>
+          <span id="daemon-version" class="brand-version mono"></span>
+        </div>
+
+        <span id="pill-daemon" class="pill pill-muted mono" role="status" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="pill-daemon-text">spoold · connecting</span>
+        </span>
+
+        <span id="pill-connection" class="pill pill-muted">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="pill-connection-text">Offline</span>
+        </span>
+      </div>
+
+      <div class="topbar-right">
+        <span class="pill pill-emerald mono" title="Strict LAN-only mode. Zero cloud relays or WAN traffic.">
+          <span class="dot" aria-hidden="true"></span>
+          WAN: 0 B · Local Only
+        </span>
+
+        <button id="btn-pair-phone" type="button" class="btn btn-primary" disabled>
+          Pair Phone
+        </button>
+      </div>
+    </header>
+
+    <!-- Offline / Daemon-Starting Banner -->
+    <div id="status-banner" class="banner banner-amber" role="alert" hidden>
+      <div class="banner-body">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="status-banner-text">Connecting to spoold background service…</span>
+      </div>
+      <button id="btn-refresh" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+    </div>
+
+    <!-- 4-Card KPI Strip -->
+    <section class="kpi-strip" aria-label="Service overview">
+      <article class="card kpi-card">
+        <div class="kpi-label">Library Size</div>
+        <div id="kpi-library-value" class="kpi-value tabular">—</div>
+        <div id="kpi-library-sub" class="kpi-sub mono tabular">0 videos indexed</div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="kpi-label">Thumbnails</div>
+        <div id="kpi-thumbs-value" class="kpi-value tabular">—</div>
+        <div id="kpi-thumbs-sub" class="kpi-sub mono tabular">WebP · local cache</div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="kpi-label">Active Streams</div>
+        <div id="kpi-streams-value" class="kpi-value tabular">0 streams</div>
+        <div id="kpi-streams-sub" class="kpi-sub mono tabular">Idle</div>
+      </article>
+
+      <article class="card kpi-card kpi-card-toggle">
+        <div>
+          <div class="kpi-label">Autostart</div>
+          <div id="kpi-autostart-value" class="kpi-value">—</div>
+          <div class="kpi-sub mono">systemd --user</div>
+        </div>
+        <label class="switch" title="Start spoold automatically on login">
+          <input id="toggle-autostart" type="checkbox" role="switch" aria-label="Enable autostart with systemd user service" disabled />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </article>
+    </section>
+
+    <!-- Two-Column Main Grid -->
+    <main class="main-grid">
+      <!-- Left: Media Folders & Drives (7 cols) -->
+      <section class="card col-left" aria-labelledby="heading-folders">
+        <div class="card-header">
+          <div>
+            <h2 id="heading-folders" class="section-title">Media Folders &amp; Drives</h2>
+            <p class="section-desc">Incremental scan · SQLite index + local WebP thumbnails</p>
+          </div>
+          <div class="card-header-actions">
+            <button id="btn-rescan-all" type="button" class="btn btn-ghost btn-sm" disabled>Rescan All</button>
+            <button id="btn-add-folder" type="button" class="btn btn-secondary btn-sm" disabled>+ Add Folder</button>
+          </div>
+        </div>
+
+        <div id="roots-list" class="item-list">
+          <div class="empty-state">No media folders configured yet. Click <strong>+ Add Folder</strong> to index a local folder or drive.</div>
+        </div>
+      </section>
+
+      <!-- Right: Connection Mode, Paired Devices, Logs (5 cols) -->
+      <div class="col-right">
+        <!-- Local Connection Mode -->
+        <section class="card" aria-labelledby="heading-connection">
+          <div class="card-header">
+            <h2 id="heading-connection" class="section-title">Local Connection Mode</h2>
+            <span class="tag-emerald mono">TLS 1.3 · LAN Only</span>
+          </div>
+
+          <div id="connection-inset" class="inset-box">
+            <div id="conn-mode-headline" class="conn-headline">Waiting for daemon</div>
+            <div id="conn-mode-details" class="conn-details mono tabular">—</div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-row-text">
+              <div class="control-label">Direct Wi-Fi Mode (No Router)</div>
+              <div id="direct-wifi-reason" class="control-desc">Checks interface capabilities when connected to spoold.</div>
+            </div>
+            <label class="switch" title="Toggle Direct Wi-Fi mode">
+              <input id="toggle-direct-wifi" type="checkbox" role="switch" aria-label="Toggle Direct Wi-Fi mode" disabled />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Paired Devices & Active Streams -->
+        <section class="card" aria-labelledby="heading-devices">
+          <div class="card-header">
+            <h2 id="heading-devices" class="section-title">Paired Devices &amp; Active Streams</h2>
+            <button id="btn-pair-link" type="button" class="btn-link" disabled>+ Pair via QR</button>
+          </div>
+
+          <div id="devices-list" class="item-list">
+            <div class="empty-state">No paired devices. Click <strong>Pair Phone</strong> to generate a one-time QR code.</div>
+          </div>
+        </section>
+
+        <!-- Collapsible Daemon Logs -->
+        <details id="logs-details" class="card logs-card">
+          <summary class="logs-summary">
+            <span class="section-title">Daemon Logs</span>
+            <span class="logs-summary-right">
+              <span id="logs-count" class="mono tabular logs-count">0 entries</span>
+              <span class="logs-chevron" aria-hidden="true"></span>
+            </span>
+          </summary>
+          <div class="logs-body">
+            <div class="logs-toolbar">
+              <span class="logs-hint mono">Live ring buffer from spoold</span>
+              <button id="btn-refresh-logs" type="button" class="btn btn-ghost btn-xs" disabled>Refresh</button>
+            </div>
+            <div id="logs-list" class="logs-viewer mono" role="log" aria-live="off">
+              <div class="logs-empty">Open to load daemon logs.</div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </main>
+  </div>
+
+  <!-- Pairing QR Modal -->
+  <div id="qr-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qr-modal-title" hidden>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="qr-modal-title" class="modal-title">Pair a New Android Device</h3>
+          <p class="modal-subtitle">One-time encrypted pairing · Ed25519 identity</p>
+        </div>
+        <button id="btn-qr-close-x" type="button" class="icon-btn" aria-label="Close pairing dialog">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="qr-svg-frame" class="qr-frame" aria-label="Pairing QR Code"></div>
+
+      <div class="qr-meta">
+        <div>
+          <div class="qr-meta-label">Confirmation Code</div>
+          <div id="qr-sas-code" class="qr-sas mono tabular">— · —</div>
+        </div>
+        <div class="qr-meta-right mono tabular">
+          <div id="qr-countdown">Expires —</div>
+          <div id="qr-address" class="qr-address">—</div>
+        </div>
+      </div>
+
+      <div class="qr-fp-row mono">
+        <span class="qr-fp-label">TLS SHA-256</span>
+        <span id="qr-fingerprint" class="qr-fp-value">—</span>
+      </div>
+
+      <p class="modal-note">
+        Confirm the 6-digit code matches on your phone before trusting. Both sides pin each other's TLS fingerprint — no account or cloud relay involved.
+      </p>
+
+      <div class="modal-footer">
+        <button id="btn-qr-cancel" type="button" class="btn btn-danger-ghost btn-sm">Cancel Pairing</button>
+        <button id="btn-qr-close" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Remove Root Modal -->
+  <div id="remove-root-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="remove-root-title" hidden>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="remove-root-title" class="modal-title">Remove Folder from Spool?</h3>
+          <p class="modal-subtitle">Files on disk are never deleted</p>
+        </div>
+        <button id="btn-remove-close-x" type="button" class="icon-btn" aria-label="Close remove folder dialog">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="inset-box">
+        <div id="remove-root-label" class="remove-label"></div>
+        <div id="remove-root-path" class="remove-path mono"></div>
+      </div>
+
+      <p class="modal-note">
+        This only removes the folder from Spool's local index and stops scanning it. <strong>Your video files on disk will not be touched or deleted.</strong>
+      </p>
+
+      <div class="modal-footer">
+        <button id="btn-remove-cancel" type="button" class="btn btn-secondary btn-sm">Keep Folder</button>
+        <button id="btn-remove-confirm" type="button" class="btn btn-danger btn-sm">Remove from Index</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Direct Wi-Fi Disruption Consent Modal -->
+  <div id="wifi-consent-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wifi-consent-title" hidden>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="wifi-consent-title" class="modal-title">Enable Direct Wi-Fi Mode?</h3>
+          <p class="modal-subtitle">May interrupt active Wi-Fi internet</p>
+        </div>
+        <button id="btn-wifi-close-x" type="button" class="icon-btn" aria-label="Close Direct Wi-Fi confirmation dialog">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="wifi-consent-reason" class="inset-box modal-note-box"></div>
+
+      <label class="consent-check">
+        <input id="wifi-consent-checkbox" type="checkbox" />
+        <span>I understand that starting Direct Wi-Fi may temporarily disconnect my current Wi-Fi network.</span>
+      </label>
+
+      <div class="modal-footer">
+        <button id="btn-wifi-cancel" type="button" class="btn btn-secondary btn-sm">Cancel</button>
+        <button id="btn-wifi-confirm" type="button" class="btn btn-primary btn-sm" disabled>Enable Direct Wi-Fi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Region -->
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

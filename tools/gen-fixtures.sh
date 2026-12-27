@@ -56,7 +56,7 @@ ffmpeg -hide_banner -loglevel error -y \
 
 # 4. AVI (MPEG4 + MP3) — exercises container remux (needs_remux=true)
 ffmpeg -hide_banner -loglevel error -y \
-  -f lavfi -i mptestsrc=duration=3:size=320x240:rate=25 \
+  -f lavfi -i testsrc=duration=3:size=320x240:rate=25 \
   -f lavfi -i sine=frequency=262:duration=3 \
   -c:v mpeg4 -q:v 8 \
   -c:a libmp3lame -b:a 96k \

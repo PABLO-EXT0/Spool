@@ -22,15 +22,15 @@
 - [x] Workspace skeleton (`Cargo.toml`, `crates/spool-core`, `LICENSE`, `.gitignore`, `README.md`, `tools/gen-fixtures.sh`)
 
 ### Phase 2 — Desktop Service (`spoold`) & Cinema Sheet Dashboard
-- [ ] `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `docs/SECURITY.md`, `docs/RELEASE.md` (`docs-architect`)
-- [ ] `crates/spool-index` — SQLite WAL, volume identity & disconnect preservation, incremental scanner, `ffprobe` metadata, bounded WebP thumbnailer, `notify` watcher (`index-builder`)
-- [ ] `crates/spool-auth` — Ed25519 identity, self-signed TLS 1.3 cert & fingerprint, one-time QR + 6-digit SAS pairing, device registry & instant revocation (`auth-builder`)
-- [ ] `crates/spool-media` — Canonical folder-jail resolver, RFC 9110 Range `206`/`416` streamer, lightweight `ffmpeg` remux pipe, active stream tracker (`media-builder`)
-- [ ] `crates/spool-net` — Private-LAN IP validator (blocks public WAN), interface discovery, mDNS `_spool._tcp.local.`, Direct Wi-Fi capability & safety probe (`net-builder`)
-- [ ] `ui/` — Cinema Sheet desktop dashboard HTML/CSS/JS (`ui-builder`)
-- [ ] `crates/spool-daemon` + `packaging/systemd/spool-daemon.service` — `spoold` binary, TLS HTTPS API, Unix socket IPC, drive monitor, `systemd --user` installer, full integration tests (`daemon-builder`)
-- [ ] `src-tauri/` — Thin Tauri 2 desktop shell connecting to `spoold` over IPC only (`tauri-builder`)
-- [ ] Phase 2 independent verification (`cargo fmt`, `clippy`, `test`, live disposable library + drive unplug/replug + Range/remux + window-close survival)
+- [x] `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `docs/SECURITY.md`, `docs/RELEASE.md` (`docs-architect`)
+- [x] `crates/spool-index` — SQLite WAL, volume identity & disconnect preservation, incremental scanner, `ffprobe` metadata, bounded WebP thumbnailer, `notify` watcher (`index-builder`)
+- [x] `crates/spool-auth` — Ed25519 identity, self-signed TLS 1.3 cert & fingerprint, one-time QR + 6-digit SAS pairing, device registry & instant revocation (`auth-builder`)
+- [x] `crates/spool-media` — Canonical folder-jail resolver, RFC 9110 Range `206`/`416` streamer, lightweight `ffmpeg` remux pipe, active stream tracker (`media-builder`)
+- [x] `crates/spool-net` — Private-LAN IP validator (blocks public WAN), interface discovery, mDNS `_spool._tcp.local.`, Direct Wi-Fi capability & safety probe (`net-builder`)
+- [x] `ui/` — Cinema Sheet desktop dashboard HTML/CSS/JS (`ui-builder`)
+- [x] `crates/spool-daemon` + `packaging/systemd/spool-daemon.service` — `spoold` binary, TLS HTTPS API, Unix socket IPC, drive monitor, `systemd --user` installer, full integration tests (`daemon-builder`)
+- [x] `src-tauri/` — Thin Tauri 2 desktop shell connecting to `spoold` over IPC only (`tauri-builder`)
+- [x] Phase 2 independent verification (`cargo fmt`, `clippy -D warnings`, 54/54 workspace tests, `node --check ui/app.js`, `spoold` + Tauri builds, and live detached-daemon E2E with drive unplug/replug, Range `206`, remux `ftyp`, unauth/revoke `401`)
 
 ### Phase 3 — Android Gallery, Streaming, Seek/Resume & Recovery
 - [ ] Native Kotlin / Jetpack Compose / AndroidX Media3 app (`spool-link`, Room FTS, Coil WebP cache, multi-PC pairing, LAN auto-discovery & reconnect)
