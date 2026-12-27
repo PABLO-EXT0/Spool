@@ -175,11 +175,13 @@ fn resolve_relay_binary(override_path: Option<&Path>) -> Result<PathBuf, String>
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("spool-relay"));
+            candidates.push(dir.join("../lib/Spool/spool-relay"));
             candidates.push(dir.join("../lib/spool/spool-relay"));
             candidates.push(dir.join("../resources/spool-relay"));
+            candidates.push(dir.join("spool-relay"));
         }
     }
+    candidates.push(PathBuf::from("/usr/lib/Spool/spool-relay"));
     candidates.push(PathBuf::from("/usr/lib/spool/spool-relay"));
     candidates.push(PathBuf::from("/usr/local/bin/spool-relay"));
 
@@ -280,12 +282,11 @@ async fn run_ssh_command(
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
 
     if !output.status.success() {
-        let detail = if !stdout.is_empty() {
-            stdout.clone()
-        } else if !stderr.is_empty() {
-            stderr.clone()
-        } else {
-            format!("exit status {}", output.status)
+        let detail = match (stdout.is_empty(), stderr.is_empty()) {
+            (false, false) => format!("{stdout}\n{stderr}"),
+            (false, true) => stdout.clone(),
+            (true, false) => stderr.clone(),
+            (true, true) => format!("exit status {}", output.status),
         };
         return Err(detail);
     }
