@@ -1,22 +1,22 @@
 {
-  "version": "0.1.0",
-  "notes": "Initial Spool release.\n\n- chore: rustfmt db.rs (3bf339d)\n- Fast parallel indexing (~9x speedup), Windows icon/IPC, sidecar bundling, and CI fixes (32fd99f)\n- Phases 3-6: add Android app, android-link, verified archive, Direct Wi-Fi AP, CI/release workflows, and docs (ec9a03c)\n- Phase 2: implement spoold daemon, core crates, docs, Cinema Sheet UI, and Tauri shell (1e7452e)\n- Phase 1: initialize Spool workspace, core protocol types, docs, and fixture generator (1f0ac7d)",
-  "pub_date": "2026-12-27T13:55:07Z",
+  "version": "0.2.0",
+  "notes": "- v0.2.0: add in-app Check for Updates on desktop and Android (1a0a071)\n- v0.2.0: fix pairing QR rendering, AppImage spoold persistence, and LAN IP priority (6735803)\n- chore: rustfmt db.rs (3bf339d)\n- Fast parallel indexing (~9x speedup), Windows icon/IPC, sidecar bundling, and CI fixes (32fd99f)\n- Phases 3-6: add Android app, android-link, verified archive, Direct Wi-Fi AP, CI/release workflows, and docs (ec9a03c)\n- Phase 2: implement spoold daemon, core crates, docs, Cinema Sheet UI, and Tauri shell (1e7452e)\n- Phase 1: initialize Spool workspace, core protocol types, docs, and fixture generator (1f0ac7d)",
+  "pub_date": "2026-12-27T14:34:56Z",
   "platforms": {
     "linux-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.1.0/Spool-0.1.0-linux-x86_64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM245NjZ2dldlNFJ6YlJRb1JQQkt3ZTZ1ZDhjd3M5WmdTVHplVjBMZzhKbytrOVBSeGoxa2IwVlpWYnBkUlJVbTAvcy80OUJXdThkcko0NFVsV0pkdXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzc5NzA2CWZpbGU6U3Bvb2wtMC4xLjAtbGludXgteDg2XzY0LkFwcEltYWdlCXZlcnNpb246MC4xLjAKbXYzOUFDU0Q0RnhNbVFldVJ2TURCOUFGSWU1V0pwM1VUNmJLdmpGOVQ1bmV3WWMyT3YzM0l3bHlNa0hzNVNoOXhjVmxka0w0VFdwSGF5MW1ScllWQkE9PQo=",
-      "sha256": "55e32c8daa86e8026d585dd8280d6eac030b1aa39b0e3d0bc0f89daf2e682ca5"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.2.0/Spool-0.2.0-linux-x86_64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3BwUFljazJlMjlBN0QwdFp3MGdOb293M01UZFYwQS9LRitLZk93UUkyMnUyNVVnZ3hqWFNmWVRTN21hdGVZWTFKdHhVc3FpbXJNRU5ZWmNZZ2dwVFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzgyMDk1CWZpbGU6U3Bvb2wtMC4yLjAtbGludXgteDg2XzY0LkFwcEltYWdlCXZlcnNpb246MC4yLjAKQTg0eElSZitleFpFY3U3Vmh5Mk9GZ0Q4SnZibDI4c0JLWndqZmFBNDc1Wk85WGdVejVLOTZQZys1OXFiVG1aV3daSXk5WTlwbFJzTUdiY3o3SlI5RFE9PQo=",
+      "sha256": "cdb75b3927b27ece6a6a8e73470de27f2b74ae1490703ed40e516f105e926e09"
     },
     "windows-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.1.0/Spool-0.1.0-windows-x86_64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3JuYzNFc2l1MmlkSGhmYXZzTlVMbkMveGg1b3FleXl4TmRkcmQ4S0RuVm94MEZzcS8yUUxUQXRXdDMwSFRpbW1JeEZ3MTlKOGRHTkpVa01FRnRPOUFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzc5NzA2CWZpbGU6U3Bvb2wtMC4xLjAtd2luZG93cy14ODZfNjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjAKS0lnYXdlRzBXTUJuMHRMYjlMOG85ajZOb0ZmeE15dWw5MEZxUXY2a2NBRmdnUGxwaWV0c0F2dCtGYlhzTDlEZGxjMTMvYjRscUkxdVFDMk9KMldKQlE9PQo=",
-      "sha256": "e5e92ed7976087188429d3c065edd3295d24027cf14e088580d52553610b7fe4"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.2.0/Spool-0.2.0-windows-x86_64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3BVVVQzcFlteUtDandyQzRVSXZiNzRocVJsQ2ZYWXIwUXIzMEZJSWxQRnhsV05vMWRRdlhhNlI1ZGhLNU8xWjJXejFmSmdieE1PYms2YXlMWFd2emcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzgyMDk1CWZpbGU6U3Bvb2wtMC4yLjAtd2luZG93cy14ODZfNjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjAKUUttNTZlV3dhVytKQU9oU1ZRVGhveUZSNXBSQS93emc0ek1jcnVqNitSUStXOU5SYmJGZ0Jpa0wyY2RyZ294R3B0OTdyYnluTUtqNWNiQUMzS1dRQmc9PQo=",
+      "sha256": "9a82c591f2fbab22b7cd8a1efd125345b156cf9a2b8dc4d2373ad1e902bf9f71"
     },
     "android-aarch64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.1.0/Spool-0.1.0-android-arm64.apk",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3VaWkY1YUtOclNjaUdMMUVLd0gyeEdqUW5BOU96ZjFuM1FZY29RM0NZNGVGcm5YVWVaVTdTN0hWbW0ybmtMMUNnODNHV1BjRlZPamY2WWwxZmRDYndZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzc5NzA3CWZpbGU6U3Bvb2wtMC4xLjAtYW5kcm9pZC1hcm02NC5hcGsJdmVyc2lvbjowLjEuMAp5eFpXdEZoTkZpTFBuelRsQzR3RXhMcHNkOFRFSndsNU13UXlwN1BCcyswTmJqT1VrTnZXUndLd0ErVVlCeXZhZ24wNDNnb3gxZzVTdFBCcnRYeVBEQT09Cg==",
-      "sha256": "acc297f0c09399f77f80d3ca3c711a0a8fcc81394596856e2ef3b62a372ca72d"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.2.0/Spool-0.2.0-android-arm64.apk",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM215NDR4SGNZcSt6Q3J3Vmo2bkVIK2NHL1dmT05MRHJDYVdqak51MmVhc1MySDBZUDFveUhsREVqU3ZDRUwyUnFIVmJsV1M4MEFMd1A5V1lhbDJ5S3dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzgyMDk1CWZpbGU6U3Bvb2wtMC4yLjAtYW5kcm9pZC1hcm02NC5hcGsJdmVyc2lvbjowLjIuMApCQytRUDZNVVZ3RXRDd2ZZdlVzalZDMW9PRHAvVEw2MTRIZld2QktsMTZDaGw3QmRhZDNKRTRSdHQ5bFo2NUE1eERXNmxNaTR5T0RPM3Y4VzRIUTVBZz09Cg==",
+      "sha256": "0081b43f5615c4c473fccf9157535af157bff5b93d7e987721ffb14f43745514"
     }
   }
 }
