@@ -90,6 +90,34 @@ impl IpcClient {
         maybe_repair_autostart_service(&bin);
 
         if self.is_reachable().await {
+            #[cfg(target_os = "linux")]
+            if let Ok(status) = self.get_status().await {
+                if status.version != env!("CARGO_PKG_VERSION") {
+                    let restarted_via_systemd = Command::new("systemctl")
+                        .args(["--user", "is-active", "--quiet", "spool-daemon.service"])
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
+                        && Command::new("systemctl")
+                            .args(["--user", "restart", "spool-daemon.service"])
+                            .status()
+                            .map(|s| s.success())
+                            .unwrap_or(false);
+                    if !restarted_via_systemd {
+                        let _ = Command::new("kill").arg(status.pid.to_string()).status();
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        let _ = spawn_detached(&bin);
+                    }
+                    for _ in 0..DAEMON_START_POLL_ATTEMPTS {
+                        tokio::time::sleep(DAEMON_START_POLL_INTERVAL).await;
+                        if let Ok(new_status) = self.get_status().await {
+                            if new_status.version == env!("CARGO_PKG_VERSION") {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
             return Ok(());
         }
 

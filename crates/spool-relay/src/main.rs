@@ -22,6 +22,13 @@ fn parse_args() -> Result<Config> {
                     .context("--port requires a numeric port value")?;
                 port = val.parse::<u16>().context("invalid --port value")?;
             }
+            "--listen" => {
+                let val = args.next().context("--listen requires a host:port value")?;
+                let port_str = val.rsplit(':').next().unwrap_or(&val);
+                port = port_str
+                    .parse::<u16>()
+                    .context("invalid port in --listen value")?;
+            }
             "--key-file" => {
                 let val = args.next().context("--key-file requires a file path")?;
                 key_file = Some(PathBuf::from(val));

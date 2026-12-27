@@ -179,7 +179,7 @@ Wants=network-online.target
 Type=simple
 User=${SERVICE_USER}
 Group=${SERVICE_USER}
-ExecStart=${BIN_DEST} --listen 0.0.0.0:${CHOSEN_PORT} --key-file ${KEY_FILE}
+ExecStart=${BIN_DEST} --port ${CHOSEN_PORT} --key-file ${KEY_FILE}
 Restart=on-failure
 RestartSec=3
 
@@ -206,9 +206,12 @@ systemctl daemon-reload >/dev/null 2>&1 || fail "daemon_reload_failed"
 systemctl enable spool-relay.service >/dev/null 2>&1 || fail "enable_failed"
 systemctl restart spool-relay.service >/dev/null 2>&1 || fail "start_failed"
 
-sleep 0.5
-if ! systemctl is-active --quiet spool-relay.service >/dev/null 2>&1; then
-    fail "service_not_active"
-fi
-
-echo "port ${CHOSEN_PORT}"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if systemctl is-active --quiet spool-relay.service >/dev/null 2>&1; then
+        echo "port ${CHOSEN_PORT}"
+        exit 0
+    fi
+    sleep 0.5
+done
+journalctl -u spool-relay.service -n 5 --no-pager >&2 || true
+fail "service_not_active"
