@@ -54,12 +54,31 @@ class SpoolPlayerController(
 
     private var exoPlayer: ExoPlayer? = null
     private var progressJob: Job? = null
+    private var remuxSeekJob: Job? = null
+    private var remuxOffsetMs: Long = 0L
+    private var pendingDirectSeekTargetMs: Long? = null
+    private var pendingDirectSeekAtMs: Long = 0L
     private var currentVideo: UiVideoItem? = null
     private var currentApiClient: SpoolApiClient? = null
     private var currentOkHttp: OkHttpClient? = null
     private var currentAuthHeaders: Map<String, String> = emptyMap()
     private var triedRemuxFallback = false
     private var lastSyncAtMs = 0L
+
+    private fun effectivePositionMs(player: ExoPlayer): Long =
+        (remuxOffsetMs + player.currentPosition.coerceAtLeast(0L)).coerceAtLeast(0L)
+
+    private fun effectiveBufferedMs(player: ExoPlayer): Long =
+        (remuxOffsetMs + player.bufferedPosition.coerceAtLeast(0L)).coerceAtLeast(0L)
+
+    private fun effectiveDurationMs(player: ExoPlayer, video: UiVideoItem?): Long {
+        if (_playbackState.value.isRemux) {
+            val metadataDuration = (video?.durationMs ?: 0L).coerceAtLeast(0L)
+            if (metadataDuration > 0L) return metadataDuration
+            return if (player.duration > 0L) remuxOffsetMs + player.duration else _playbackState.value.durationMs
+        }
+        return player.duration.takeIf { it > 0L } ?: (video?.durationMs ?: 0L).coerceAtLeast(0L)
+    }
 
     fun obtainPlayer(): ExoPlayer {
         val existing = exoPlayer
@@ -78,21 +97,27 @@ class SpoolPlayerController(
                             _playbackState.update { it.copy(isBuffering = true) }
                         }
                         Player.STATE_READY -> {
+                            val video = currentVideo
                             _playbackState.update {
                                 it.copy(
                                     isBuffering = false,
-                                    durationMs = duration.coerceAtLeast(0L),
-                                    positionMs = currentPosition.coerceAtLeast(0L),
-                                    bufferedMs = bufferedPosition.coerceAtLeast(0L),
+                                    durationMs = effectiveDurationMs(this@apply, video),
+                                    positionMs = if (remuxSeekJob?.isActive == true) {
+                                        it.positionMs
+                                    } else {
+                                        effectivePositionMs(this@apply)
+                                    },
+                                    bufferedMs = effectiveBufferedMs(this@apply),
                                 )
                             }
                         }
                         Player.STATE_ENDED -> {
+                            val dur = effectiveDurationMs(this@apply, currentVideo)
                             _playbackState.update {
                                 it.copy(
                                     isBuffering = false,
                                     isPlaying = false,
-                                    positionMs = duration.coerceAtLeast(0L),
+                                    positionMs = dur,
                                 )
                             }
                             if (repeatMode == Player.REPEAT_MODE_OFF) {
@@ -133,13 +158,14 @@ class SpoolPlayerController(
                     val api = currentApiClient
                     val state = _playbackState.value
                     if (!state.isOffline && !state.isRemux && !triedRemuxFallback && api != null) {
+                        val resumeMs = effectivePositionMs(this@apply).coerceAtLeast(video.resumeMs)
                         triedRemuxFallback = true
                         startStream(
                             video = video,
-                            url = api.remuxUrl(video.id),
+                            url = api.remuxUrl(video.id, startMs = resumeMs.coerceAtLeast(0L)),
                             isRemux = true,
                             modeLabel = "Remux Fallback",
-                            resumeMs = currentPosition.coerceAtLeast(video.resumeMs),
+                            resumeMs = resumeMs,
                         )
                     } else {
                         _playbackState.update {
@@ -162,6 +188,10 @@ class SpoolPlayerController(
         apiClient: SpoolApiClient?,
         okHttpClient: OkHttpClient?,
     ) {
+        remuxSeekJob?.cancel()
+        remuxSeekJob = null
+        remuxOffsetMs = 0L
+        pendingDirectSeekTargetMs = null
         currentVideo = video
         currentApiClient = apiClient
         currentOkHttp = okHttpClient
@@ -212,13 +242,14 @@ class SpoolPlayerController(
         }
 
         if (video.needsRemux) {
+            val resumeMs = video.resumeMs.coerceAtLeast(0L)
             triedRemuxFallback = true
             startStream(
                 video = video,
-                url = apiClient.remuxUrl(video.id),
+                url = apiClient.remuxUrl(video.id, startMs = resumeMs),
                 isRemux = true,
                 modeLabel = "Live Remux",
-                resumeMs = video.resumeMs,
+                resumeMs = resumeMs,
             )
         } else {
             startStream(
@@ -237,20 +268,34 @@ class SpoolPlayerController(
         isRemux: Boolean,
         modeLabel: String,
         resumeMs: Long,
+        preservePlaybackSettings: Boolean = false,
     ) {
         val okHttp = currentOkHttp ?: return
         val player = obtainPlayer()
-        player.volume = 0f
+        val prevState = _playbackState.value
+        val keepMuted = if (preservePlaybackSettings) prevState.isMuted else true
+        val keepAwaitingUnmute = if (preservePlaybackSettings) prevState.awaitingUnmuteTap else true
+        val keepPlayWhenReady = if (preservePlaybackSettings) player.playWhenReady else true
+
+        if (!preservePlaybackSettings) {
+            player.volume = 0f
+        }
         val httpFactory = OkHttpDataSource.Factory(okHttp)
             .setDefaultRequestProperties(currentAuthHeaders)
         val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
             .createMediaSource(MediaItem.fromUri(Uri.parse(url)))
 
+        pendingDirectSeekTargetMs = null
         player.setMediaSource(mediaSource)
-        if (resumeMs > 0L) player.seekTo(resumeMs)
+        if (isRemux) {
+            remuxOffsetMs = resumeMs.coerceAtLeast(0L)
+        } else {
+            remuxOffsetMs = 0L
+            if (resumeMs > 0L) player.seekTo(resumeMs)
+        }
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = keepPlayWhenReady
 
         _playbackState.value = PlaybackState(
             video = video,
@@ -263,10 +308,10 @@ class SpoolPlayerController(
             durationMs = (video.durationMs ?: 0L).coerceAtLeast(0L),
             playbackSpeed = player.playbackParameters.speed,
             isLooping = player.repeatMode == Player.REPEAT_MODE_ONE,
-            isMuted = true,
-            awaitingUnmuteTap = true,
-            videoWidth = video.width ?: 0,
-            videoHeight = video.height ?: 0,
+            isMuted = keepMuted,
+            awaitingUnmuteTap = keepAwaitingUnmute,
+            videoWidth = if (preservePlaybackSettings && prevState.videoWidth > 0) prevState.videoWidth else (video.width ?: 0),
+            videoHeight = if (preservePlaybackSettings && prevState.videoHeight > 0) prevState.videoHeight else (video.height ?: 0),
         )
         startProgressTicker()
     }
@@ -278,16 +323,16 @@ class SpoolPlayerController(
                 delay(250L)
                 val video = currentVideo ?: continue
                 val player = exoPlayer ?: continue
-                val pos = player.currentPosition.coerceAtLeast(0L)
-                val dur = player.duration.takeIf { it > 0L } ?: (video.durationMs ?: 0L).coerceAtLeast(0L)
-                val buf = player.bufferedPosition.coerceAtLeast(0L)
+                val pos = effectivePositionMs(player)
+                val dur = effectiveDurationMs(player, video)
+                val buf = effectiveBufferedMs(player)
                 _playbackState.update { state ->
                     state.copy(
-                        positionMs = pos,
+                        positionMs = if (remuxSeekJob?.isActive == true) state.positionMs else pos,
                         durationMs = dur,
                         bufferedMs = buf,
                         isPlaying = player.isPlaying,
-                        isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                        isBuffering = remuxSeekJob?.isActive == true || player.playbackState == Player.STATE_BUFFERING,
                     )
                 }
                 val now = System.currentTimeMillis()
@@ -302,8 +347,7 @@ class SpoolPlayerController(
     fun togglePlayPause() {
         val player = exoPlayer ?: return
         if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0L)
-            player.playWhenReady = true
+            restartFromBeginning()
             return
         }
         player.playWhenReady = !player.playWhenReady
@@ -311,22 +355,77 @@ class SpoolPlayerController(
 
     fun seekTo(positionMs: Long) {
         val player = exoPlayer ?: return
-        val duration = player.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
+        val video = currentVideo
+        val duration = effectiveDurationMs(player, video)
         val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        val state = _playbackState.value
+        val needsRemuxSeek = !state.isOffline && (state.isRemux || !player.isCurrentMediaItemSeekable)
+
+        if (needsRemuxSeek) {
+            val currentVid = video ?: return
+            val api = currentApiClient ?: return
+            if (currentOkHttp == null) return
+            pendingDirectSeekTargetMs = null
+            _playbackState.update { it.copy(positionMs = clamped, isBuffering = true, error = null) }
+            remuxSeekJob?.cancel()
+            remuxSeekJob = scope.launch {
+                delay(220L)
+                triedRemuxFallback = true
+                startStream(
+                    video = currentVid,
+                    url = api.remuxUrl(currentVid.id, startMs = clamped),
+                    isRemux = true,
+                    modeLabel = if (state.isRemux) state.modeLabel else "Remux Seek",
+                    resumeMs = clamped,
+                    preservePlaybackSettings = true,
+                )
+            }
+            return
+        }
+
+        pendingDirectSeekTargetMs = clamped
+        pendingDirectSeekAtMs = System.currentTimeMillis()
         player.seekTo(clamped)
         _playbackState.update { it.copy(positionMs = clamped) }
     }
 
     fun seekBy(deltaMs: Long) {
         val player = exoPlayer ?: return
-        seekTo(player.currentPosition + deltaMs)
+        val pendingDirect = pendingDirectSeekTargetMs
+        val basePos = when {
+            remuxSeekJob?.isActive == true -> _playbackState.value.positionMs
+            pendingDirect != null && System.currentTimeMillis() - pendingDirectSeekAtMs < 600L -> pendingDirect
+            else -> effectivePositionMs(player)
+        }
+        seekTo(basePos + deltaMs)
     }
 
     fun restartFromBeginning() {
         val player = exoPlayer ?: return
+        remuxSeekJob?.cancel()
+        remuxSeekJob = null
+        pendingDirectSeekTargetMs = null
+        if (_playbackState.value.isRemux && remuxOffsetMs > 0L) {
+            seekTo(0L)
+            return
+        }
         player.seekTo(0L)
         player.playWhenReady = true
         _playbackState.update { it.copy(positionMs = 0L) }
+    }
+
+    fun pause() {
+        remuxSeekJob?.cancel()
+        remuxSeekJob = null
+        val player = exoPlayer ?: return
+        if (player.playWhenReady || player.isPlaying) {
+            player.playWhenReady = false
+            player.pause()
+        }
+        val video = currentVideo
+        if (video != null) {
+            onResumeSync(video.id, effectivePositionMs(player))
+        }
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -368,12 +467,13 @@ class SpoolPlayerController(
     fun retryCurrent(forceRemux: Boolean = false) {
         val video = currentVideo ?: return
         val api = currentApiClient
-        val resumeMs = (exoPlayer?.currentPosition ?: 0L).coerceAtLeast(video.resumeMs)
+        val player = exoPlayer
+        val resumeMs = (if (player != null) effectivePositionMs(player) else 0L).coerceAtLeast(video.resumeMs)
         if (forceRemux && api != null && currentOkHttp != null) {
             triedRemuxFallback = true
             startStream(
                 video = video,
-                url = api.remuxUrl(video.id),
+                url = api.remuxUrl(video.id, startMs = resumeMs.coerceAtLeast(0L)),
                 isRemux = true,
                 modeLabel = "Live Remux",
                 resumeMs = resumeMs,
@@ -384,14 +484,18 @@ class SpoolPlayerController(
     }
 
     fun close() {
+        remuxSeekJob?.cancel()
+        remuxSeekJob = null
         progressJob?.cancel()
         progressJob = null
         val video = currentVideo
         val player = exoPlayer
         if (video != null && player != null) {
-            val pos = player.currentPosition.coerceAtLeast(0L)
+            val pos = effectivePositionMs(player)
             onResumeSync(video.id, pos)
         }
+        remuxOffsetMs = 0L
+        pendingDirectSeekTargetMs = null
         player?.stop()
         player?.clearMediaItems()
         currentVideo = null

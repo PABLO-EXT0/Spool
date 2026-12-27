@@ -237,6 +237,8 @@ pub async fn stream_remux_response(
     }
 
     cmd.args([
+        "-avoid_negative_ts",
+        "make_zero",
         "-f",
         "mp4",
         "-movflags",

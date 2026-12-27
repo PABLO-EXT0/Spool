@@ -71,8 +71,13 @@ class SpoolApiClient(
         return executeJsonObject(request) { StreamTicketResponse.fromJson(it).ticket }
     }
 
-    fun remuxUrl(videoId: String): String =
-        endpointUrl("v1", "videos", videoId, "remux").toString()
+    fun remuxUrl(videoId: String, startMs: Long = 0L): String {
+        val builder = endpointUrl("v1", "videos", videoId, "remux").newBuilder()
+        if (startMs > 0L) {
+            builder.addQueryParameter("start_ms", startMs.toString())
+        }
+        return builder.build().toString()
+    }
 
     fun getInfo(): ServerInfo {
         val request = Request.Builder()

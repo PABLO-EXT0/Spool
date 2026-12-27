@@ -1243,8 +1243,13 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         lastInteractionElapsedMs = android.os.SystemClock.elapsedRealtime()
     }
 
+    fun pausePlayback() {
+        playerController.pause()
+    }
+
     fun onAppBackgrounded() {
         backgroundedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+        playerController.pause()
     }
 
     fun onAppForegrounded() {
