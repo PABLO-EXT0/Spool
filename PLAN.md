@@ -53,3 +53,4 @@
 - [x] `scripts/build-linux.sh`, `docs/INSTALL.md`, and `docs/TROUBLESHOOTING.md`
 - [x] First signed release publication (`spool-v0.1.0`)
 - [ ] `0.2.0` fixes (QR SVG XML header sanitization + Copy Pairing Link fallback, AppImage persistent `spoold` binary install, physical LAN interface priority)
+- [ ] `0.2.1` fixes (Android `EPERM` socket binding when a VPN is active: `FallbackSocketFactory` + `TRANSPORT_VPN` detection + Wi-Fi/`PrivateLanGuard` preserved)

@@ -139,6 +139,7 @@ interface SpoolActions {
     fun obtainPlayer(): ExoPlayer
     fun openExternalPlayer(video: UiVideoItem)
     fun switchHost(hostId: String)
+    fun updateHostEndpointAndSwitch(hostId: String, address: String, port: Int)
     fun removeHost(hostId: String)
     fun startDiscovery()
     fun pairWithQr(rawUri: String)

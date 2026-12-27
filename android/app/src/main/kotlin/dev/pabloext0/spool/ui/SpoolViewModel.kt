@@ -421,6 +421,25 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
         }
     }
 
+    override fun updateHostEndpointAndSwitch(hostId: String, address: String, port: Int) {
+        val host = _uiState.value.hosts.firstOrNull { it.hostId == hostId } ?: return
+        val cleanAddress = address.trim()
+        if (cleanAddress.isEmpty() || port !in 1..65535) return
+        viewModelScope.launch {
+            db.hostDao().updateEndpoint(hostId, cleanAddress, port)
+            repository.setActiveHostId(hostId)
+            val updated = host.copy(address = cleanAddress, port = port)
+            _uiState.update { state ->
+                state.copy(
+                    hosts = state.hosts.map { if (it.hostId == hostId) updated else it },
+                    activeHost = updated,
+                    notice = "Reconnecting to ${host.hostName} ($cleanAddress)...",
+                )
+            }
+            bindToHost(updated)
+        }
+    }
+
     override fun removeHost(hostId: String) {
         viewModelScope.launch {
             repository.removeHost(hostId)

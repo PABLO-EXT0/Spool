@@ -198,6 +198,11 @@ class SpoolRepository(
         fingerprintSha256: String,
         deviceName: String,
     ): PairedHost {
+        if (!wifiManager.isWifiConnected()) {
+            throw IllegalStateException(
+                "Connect to Wi-Fi or Direct Wi-Fi to pair (Spool never uses mobile data)"
+            )
+        }
         val cleanHost = PrivateLanGuard.requirePrivateLanHost(host.trim())
         val cleanPort = port.takeIf { it in 1..65535 } ?: DEFAULT_HTTPS_PORT
         val cleanToken = token.trim()
@@ -217,14 +222,25 @@ class SpoolRepository(
             port = cleanPort,
             client = pinnedClient,
         )
-        val claimResponse = unauthedApi.claimPairing(
-            PairClaimRequest(
-                oneTimeToken = cleanToken,
-                sasCode = cleanSas,
-                deviceName = deviceName.ifBlank { "Android Phone" },
-                devicePublicKeyB64 = UUID.randomUUID().toString(),
+        val claimResponse = try {
+            unauthedApi.claimPairing(
+                PairClaimRequest(
+                    oneTimeToken = cleanToken,
+                    sasCode = cleanSas,
+                    deviceName = deviceName.ifBlank { "Android Phone" },
+                    devicePublicKeyB64 = UUID.randomUUID().toString(),
+                )
             )
-        )
+        } catch (e: IOException) {
+            if (wifiManager.hasActiveVpn()) {
+                throw IOException(
+                    (e.message ?: "Connection failed") +
+                        " (VPN active: enable Local Network Sharing / LAN access in your VPN, or enter your laptop's VPN address)",
+                    e,
+                )
+            }
+            throw e
+        }
 
         val paired = PairedHost(
             hostId = claimResponse.hostId,

@@ -14,6 +14,7 @@ import dev.pabloext0.spool.link.ConnectionKind
 import dev.pabloext0.spool.link.ConnectionPriority
 import dev.pabloext0.spool.link.ConnectionSelection
 import dev.pabloext0.spool.link.DEFAULT_HTTPS_PORT
+import dev.pabloext0.spool.link.FallbackSocketFactory
 import dev.pabloext0.spool.link.PrivateLanGuard
 import dev.pabloext0.spool.ui.DiscoveredHost
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,8 +80,28 @@ class LocalWifiManager(context: Context) {
         }
     }
 
-    fun activeSocketFactory(): SocketFactory? =
-        (directWifiNetwork ?: wifiNetwork)?.socketFactory
+    fun activeSocketFactory(): SocketFactory? {
+        val direct = directWifiNetwork
+        if (direct != null) return FallbackSocketFactory(direct.socketFactory)
+        if (hasActiveVpn()) return null
+        val wifi = wifiNetwork
+        if (wifi != null) return FallbackSocketFactory(wifi.socketFactory)
+        return null
+    }
+
+    fun hasActiveVpn(): Boolean = runCatching {
+        val active = connectivityManager.activeNetwork
+        if (active != null && connectivityManager.getNetworkCapabilities(active)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        ) {
+            return@runCatching true
+        }
+        @Suppress("DEPRECATION")
+        connectivityManager.allNetworks.any { network ->
+            connectivityManager.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+    }.getOrDefault(false)
 
     fun isWifiConnected(): Boolean =
         directWifiNetwork != null || wifiNetwork != null || hasActiveWifiTransport()
