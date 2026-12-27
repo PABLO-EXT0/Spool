@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ipc_client;
+mod update;
 
 use ipc_client::IpcClient;
 use serde_json::Value;
@@ -83,6 +84,7 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ipc)
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
@@ -102,6 +104,8 @@ fn main() {
             set_direct_wifi,
             get_logs,
             pick_folder,
+            update::check_update,
+            update::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Spool desktop shell");

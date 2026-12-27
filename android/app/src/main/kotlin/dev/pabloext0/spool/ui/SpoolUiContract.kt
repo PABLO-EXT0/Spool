@@ -79,6 +79,16 @@ data class PlaybackState(
     val error: String? = null,
 )
 
+data class AppUpdateState(
+    val currentVersion: String = "0.2.0",
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val availableVersion: String? = null,
+    val notes: String? = null,
+    val statusText: String? = null,
+    val error: String? = null,
+)
+
 data class SpoolUiState(
     val activeHost: PairedHost? = null,
     val hosts: List<PairedHost> = emptyList(),
@@ -108,6 +118,7 @@ data class SpoolUiState(
     val archiveReport: ArchiveReport? = null,
     val backupConfirmed: Boolean = false,
     val playback: PlaybackState = PlaybackState(),
+    val appUpdate: AppUpdateState = AppUpdateState(),
     val notice: String? = null,
 )
 
@@ -140,5 +151,7 @@ interface SpoolActions {
     fun setBackupConfirmed(confirmed: Boolean)
     fun buildDeleteRequestIntentSender(): IntentSender?
     fun onArchiveDeleteCompleted(deletedCount: Int)
+    fun checkForAppUpdates()
+    fun downloadAndInstallAppUpdate()
     fun dismissNotice()
 }

@@ -42,6 +42,8 @@
           WAN: 0 B · Local Only
         </span>
 
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-check-updates">Check Updates</button>
+
         <button id="btn-pair-phone" type="button" class="btn btn-primary" disabled>
           Pair Phone
         </button>
@@ -55,6 +57,21 @@
         <span id="status-banner-text">Connecting to spoold background service…</span>
       </div>
       <button id="btn-refresh" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+    </div>
+
+    <!-- Update Available Banner -->
+    <div id="update-banner" class="banner banner-update" role="status" aria-live="polite" hidden>
+      <div class="banner-body banner-body-stack">
+        <div class="banner-title-line">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="update-banner-title">Update available</span>
+        </div>
+        <div id="update-banner-notes" class="banner-notes" hidden></div>
+      </div>
+      <div class="banner-actions">
+        <button id="btn-dismiss-update" type="button" class="btn btn-ghost btn-sm">Dismiss</button>
+        <button id="btn-install-update" type="button" class="btn btn-primary btn-sm">Install &amp; Restart</button>
+      </div>
     </div>
 
     <!-- 4-Card KPI Strip -->

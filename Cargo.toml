@@ -58,3 +58,4 @@ tokio-util = { version = "0.7", features = ["io"] }
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"

@@ -2,6 +2,7 @@
   'use strict';
 
   const POLL_INTERVAL_MS = 3000;
+  const RELEASES_URL = 'https://github.com/PABLO-EXT0/Spool/releases/latest';
 
   const state = {
     status: null,
@@ -14,6 +15,8 @@
     pendingRemoveRoot: null,
     activePairing: null,
     lastError: null,
+    checkingUpdates: false,
+    installingUpdate: false,
   };
 
   // --- DOM Helpers ---
@@ -764,9 +767,101 @@
     }
   }
 
+  // --- Updates ---
+
+  function showUpdateBanner(result) {
+    const banner = $('update-banner');
+    const title = $('update-banner-title');
+    const notes = $('update-banner-notes');
+    const installBtn = $('btn-install-update');
+    if (!banner || !title || !notes || !installBtn) return;
+
+    title.textContent = `Spool v${result.available_version} is available`;
+
+    const noteParts = [];
+    if (result.notes) {
+      const shortNotes = result.notes.length > 220
+        ? `${result.notes.slice(0, 220).trimEnd()}…`
+        : result.notes;
+      noteParts.push(escapeHtml(shortNotes));
+    }
+    if (!result.can_self_install) {
+      noteParts.push(`Download from <a href="${escapeHtml(RELEASES_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(RELEASES_URL)}</a>`);
+    }
+
+    if (noteParts.length > 0) {
+      notes.innerHTML = noteParts.join(' · ');
+      notes.hidden = false;
+    } else {
+      notes.innerHTML = '';
+      notes.hidden = true;
+    }
+
+    installBtn.disabled = !result.can_self_install;
+    installBtn.textContent = 'Install & Restart';
+    banner.hidden = false;
+  }
+
+  function hideUpdateBanner() {
+    const banner = $('update-banner');
+    if (banner) banner.hidden = true;
+  }
+
+  async function handleCheckUpdates() {
+    if (state.checkingUpdates || state.installingUpdate) return;
+    const btn = $('btn-check-updates');
+    if (!btn) return;
+
+    state.checkingUpdates = true;
+    const originalLabel = btn.textContent;
+    btn.textContent = 'Checking…';
+    btn.disabled = true;
+
+    try {
+      const result = await invoke('check_update');
+      if (!result || !result.available_version) {
+        hideUpdateBanner();
+        const ver = (result && result.current_version) || '';
+        showToast(ver ? `Spool v${ver} is up to date` : 'Spool is up to date', 'success');
+      } else {
+        showUpdateBanner(result);
+      }
+    } catch (err) {
+      showToast(`Could not check for updates: ${formatError(err)}`, 'error');
+    } finally {
+      state.checkingUpdates = false;
+      btn.textContent = originalLabel;
+      btn.disabled = false;
+    }
+  }
+
+  async function handleInstallUpdate() {
+    if (state.installingUpdate) return;
+    const btn = $('btn-install-update');
+    if (!btn) return;
+
+    state.installingUpdate = true;
+    const originalLabel = btn.textContent;
+    btn.textContent = 'Installing…';
+    btn.disabled = true;
+
+    try {
+      await invoke('install_update');
+    } catch (err) {
+      state.installingUpdate = false;
+      btn.textContent = originalLabel;
+      btn.disabled = false;
+      showToast(`Update failed: ${formatError(err)}`, 'error');
+    }
+  }
+
   // --- Wire Events ---
 
   function bindEvents() {
+    $('btn-check-updates').addEventListener('click', handleCheckUpdates);
+    $('btn-dismiss-update').addEventListener('click', hideUpdateBanner);
+    $('btn-install-update').addEventListener('click', handleInstallUpdate);
+
     $('btn-refresh').addEventListener('click', () => {
       if (state.tauriAvailable) {
         fetchStatus();

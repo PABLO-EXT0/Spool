@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -442,6 +443,152 @@ fun PairingScreen(
                     onSwitch = { actions.switchHost(host.hostId) },
                     onRemove = { actions.removeHost(host.hostId) },
                 )
+            }
+        }
+
+        // App Updates Card (user-initiated, SHA-256 verified)
+        item(key = "app_updates_card") {
+            val update = uiState.appUpdate
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CinemaColors.Card)
+                    .border(1.dp, CinemaColors.Border, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = CinemaColors.Gold,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "App Updates",
+                            color = CinemaColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        text = "v${update.currentVersion}",
+                        color = CinemaColors.Muted,
+                        fontSize = 11.sp,
+                        style = TabularMono,
+                    )
+                }
+
+                Text(
+                    text = "Updates are only checked when you tap below and verified against SHA-256 before installing.",
+                    color = CinemaColors.Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+
+                OutlinedButton(
+                    onClick = actions::checkForAppUpdates,
+                    enabled = !update.checking && !update.downloading,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, CinemaColors.Border),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = CinemaColors.Inset,
+                        contentColor = CinemaColors.Text,
+                        disabledContentColor = CinemaColors.Muted,
+                    ),
+                ) {
+                    if (update.checking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = CinemaColors.Gold,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    Text(
+                        text = if (update.checking) "  Checking…" else "Check for Updates",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (!update.statusText.isNullOrBlank()) {
+                    Text(
+                        text = update.statusText,
+                        color = if (update.availableVersion != null) CinemaColors.Gold else CinemaColors.Emerald,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                if (!update.error.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CinemaColors.RoseBg)
+                            .border(1.dp, CinemaColors.Rose.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = update.error,
+                            color = Color(0xFFFDA4AF),
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+
+                if (update.availableVersion != null) {
+                    if (!update.notes.isNullOrBlank()) {
+                        Text(
+                            text = update.notes,
+                            color = CinemaColors.Muted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CinemaColors.Inset)
+                                .border(1.dp, CinemaColors.Border, RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                        )
+                    }
+                    Button(
+                        onClick = actions::downloadAndInstallAppUpdate,
+                        enabled = !update.downloading && !update.checking,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CinemaColors.Gold,
+                            contentColor = CinemaColors.GoldInk,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (update.downloading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = CinemaColors.GoldInk,
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                        Text(
+                            text = if (update.downloading) {
+                                "  Downloading & Verifying…"
+                            } else {
+                                "Download & Install v${update.availableVersion}"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
             }
         }
     }

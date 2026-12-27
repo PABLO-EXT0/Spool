@@ -1,8 +1,12 @@
 package dev.pabloext0.spool.ui
 
 import android.app.Application
+import android.content.Intent
 import android.content.IntentSender
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
@@ -14,19 +18,27 @@ import dev.pabloext0.spool.data.MediaRootEntity
 import dev.pabloext0.spool.data.SpoolDatabase
 import dev.pabloext0.spool.data.SpoolRepository
 import dev.pabloext0.spool.data.VideoEntity
+import dev.pabloext0.spool.link.AndroidUpdateInfo
 import dev.pabloext0.spool.link.ConnectionKind
 import dev.pabloext0.spool.link.MediaRoot
 import dev.pabloext0.spool.link.PairedHost
 import dev.pabloext0.spool.link.SpoolApiClient
 import dev.pabloext0.spool.link.VideoAvailability
+import dev.pabloext0.spool.link.downloadAndVerifyApk
+import dev.pabloext0.spool.link.fetchLatestAndroidUpdate
+import dev.pabloext0.spool.link.isNewerVersion
 import dev.pabloext0.spool.net.LocalWifiManager
 import dev.pabloext0.spool.player.SpoolPlayerController
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 class SpoolViewModel(application: Application) : AndroidViewModel(application), SpoolActions {
     private val wifiManager = LocalWifiManager(application)
@@ -47,8 +59,18 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
 
     override val imageLoader: ImageLoader get() = repository.imageLoader
 
-    private val _uiState = MutableStateFlow(SpoolUiState())
+    private val currentAppVersion: String = try {
+        application.packageManager.getPackageInfo(application.packageName, 0).versionName ?: "0.2.0"
+    } catch (_: Exception) {
+        "0.2.0"
+    }
+
+    private val _uiState = MutableStateFlow(
+        SpoolUiState(appUpdate = AppUpdateState(currentVersion = currentAppVersion)),
+    )
     override val uiState: StateFlow<SpoolUiState> = _uiState.asStateFlow()
+
+    private var pendingUpdateInfo: AndroidUpdateInfo? = null
 
     private var cachedRawVideos: List<VideoEntity> = emptyList()
     private var cachedRawRoots: List<MediaRootEntity> = emptyList()
@@ -620,6 +642,161 @@ class SpoolViewModel(application: Application) : AndroidViewModel(application), 
             )
         }
         loadArchiveQueue()
+    }
+
+    override fun checkForAppUpdates() {
+        val current = _uiState.value.appUpdate
+        if (current.checking || current.downloading) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        checking = true,
+                        statusText = "Checking for updates...",
+                        error = null,
+                    ),
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { fetchLatestAndroidUpdate() }
+            }
+            result.onSuccess { info ->
+                if (isNewerVersion(info.version, currentAppVersion)) {
+                    pendingUpdateInfo = info
+                    _uiState.update {
+                        it.copy(
+                            appUpdate = it.appUpdate.copy(
+                                checking = false,
+                                availableVersion = info.version,
+                                notes = info.notes.ifBlank { null },
+                                statusText = "Update v${info.version} is available",
+                                error = null,
+                            ),
+                        )
+                    }
+                } else {
+                    pendingUpdateInfo = null
+                    _uiState.update {
+                        it.copy(
+                            appUpdate = it.appUpdate.copy(
+                                checking = false,
+                                availableVersion = null,
+                                notes = null,
+                                statusText = "You're up to date (v$currentAppVersion)",
+                                error = null,
+                            ),
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                pendingUpdateInfo = null
+                _uiState.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            checking = false,
+                            availableVersion = null,
+                            notes = null,
+                            statusText = null,
+                            error = err.message ?: "Failed to check for updates",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    override fun downloadAndInstallAppUpdate() {
+        val info = pendingUpdateInfo ?: return
+        if (_uiState.value.appUpdate.downloading) return
+        val app = getApplication<Application>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${app.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(settingsIntent)
+            _uiState.update {
+                it.copy(
+                    notice = "Allow Spool to install updates, then tap Download & Install again.",
+                    appUpdate = it.appUpdate.copy(
+                        statusText = "Allow Spool to install updates and tap again.",
+                        error = null,
+                    ),
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        downloading = true,
+                        statusText = "Downloading v${info.version}...",
+                        error = null,
+                    ),
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val destFile = File(app.cacheDir, "updates/Spool-${info.version}.apk")
+                    var lastReportedPct = -1
+                    downloadAndVerifyApk(
+                        client = OkHttpClient(),
+                        info = info,
+                        destFile = destFile,
+                        onProgress = { read, total ->
+                            if (total > 0L) {
+                                val pct = ((read * 100L) / total).toInt().coerceIn(0, 100)
+                                if (pct != lastReportedPct && (pct % 5 == 0 || pct == 100)) {
+                                    lastReportedPct = pct
+                                    _uiState.update {
+                                        it.copy(
+                                            appUpdate = it.appUpdate.copy(
+                                                statusText = "Downloading v${info.version} ($pct%)...",
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            result.onSuccess { verifiedFile ->
+                val uri = FileProvider.getUriForFile(
+                    app,
+                    "${app.packageName}.fileprovider",
+                    verifiedFile,
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(installIntent)
+                _uiState.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            downloading = false,
+                            statusText = "Verified v${info.version} — launching installer",
+                            error = null,
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            downloading = false,
+                            statusText = null,
+                            error = err.message ?: "Update download failed",
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     override fun dismissNotice() {

@@ -349,6 +349,51 @@ button:disabled {
   min-width: 0;
 }
 
+.banner-update {
+  background-color: rgba(234, 179, 74, 0.10);
+  border-color: rgba(234, 179, 74, 0.34);
+  color: var(--ink-primary);
+}
+
+.banner-update .dot {
+  background-color: var(--accent-gold);
+}
+
+.banner-body-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex: 1 1 auto;
+}
+
+.banner-title-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+}
+
+.banner-notes {
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.banner-notes a {
+  color: var(--accent-gold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 /* Cards */
 .card {
   background-color: var(--bg-card);
