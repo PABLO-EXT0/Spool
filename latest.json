@@ -1,22 +1,22 @@
 {
-  "version": "0.4.3",
-  "notes": "- v0.4.3: fix Android remote mode resume/favorite/pin routing, auto-failover on Wi-Fi loss, and startup race (11abaa9)\n- v0.4.2: include /usr/sbin:/sbin in relay installer PATH for ufw and fix systemd spoold handoff (f81c623)\n- v0.4.1: fix remux/unseekable seek reset to 0 and stop audio on PiP close (72916af)\n- v0.4.1: fix spool-relay --port flag in SSH installer and auto-restart stale spoold on upgrade (2ed9eaf)\n- v0.4.0: automatic private remote access via self-hosted blind VPS relay, 1m background lock, decoy lock button, and auto-remove missing files (560a4f2)\n- v0.3.1: auto-lock on close/2m inactivity, hide lock UI in decoy, offline pin progress bar, and clean player header spacing (1bf14cf)\n- v0.3.0: auto-install always-on background service and align Android header refresh button (faeb9d9)\n- v0.3.0: upgraded video player, dual-password app lock, private offline vault, away mode toggle, and VLC stream tickets (f23fe3b)\n- v0.2.1: fix Android VPN EPERM socket bind and discovered LAN host tap UX (6bfdabb)\n- v0.2.0: add in-app Check for Updates on desktop and Android (1a0a071)",
-  "pub_date": "2026-12-27T19:43:52Z",
+  "version": "0.4.4",
+  "notes": "- v0.4.4: bundle static spool-relay as resource to prevent AppImage patchelf SEGV (cc85f92)\n- v0.4.3: fix Android remote mode resume/favorite/pin routing, auto-failover on Wi-Fi loss, and startup race (11abaa9)\n- v0.4.2: include /usr/sbin:/sbin in relay installer PATH for ufw and fix systemd spoold handoff (f81c623)\n- v0.4.1: fix remux/unseekable seek reset to 0 and stop audio on PiP close (72916af)\n- v0.4.1: fix spool-relay --port flag in SSH installer and auto-restart stale spoold on upgrade (2ed9eaf)\n- v0.4.0: automatic private remote access via self-hosted blind VPS relay, 1m background lock, decoy lock button, and auto-remove missing files (560a4f2)\n- v0.3.1: auto-lock on close/2m inactivity, hide lock UI in decoy, offline pin progress bar, and clean player header spacing (1bf14cf)\n- v0.3.0: auto-install always-on background service and align Android header refresh button (faeb9d9)\n- v0.3.0: upgraded video player, dual-password app lock, private offline vault, away mode toggle, and VLC stream tickets (f23fe3b)\n- v0.2.1: fix Android VPN EPERM socket bind and discovered LAN host tap UX (6bfdabb)",
+  "pub_date": "2026-12-27T20:15:27Z",
   "platforms": {
     "linux-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.3/Spool-0.4.3-linux-x86_64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM2hOdXVhTVVDTFpuM2Y4Z2N5NDhqcVZCWi9ERE03VkhJd3pKT3l3TGZJbmIzdGpDRVl5bDNrZEMwSisrOHlmSklRMHAvaGxSclVnZzR1cDN1QlBTcHc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDAwNjMxCWZpbGU6U3Bvb2wtMC40LjMtbGludXgteDg2XzY0LkFwcEltYWdlCXZlcnNpb246MC40LjMKTUMrQ1ZyK25zKzEveTRjWUdtSVYycEJUc3EyYkVCS1c1cFNIek4vK0J2bVAvZW1hR2tnalE3dW1ZZUVEMGtSd2FwY0RLcDJEWEpuSnN4b0J3Z0F1RHc9PQo=",
-      "sha256": "221b0cc1fffd020e07deeb14336e53d4f783bced6a5df410a621292027e95257"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.4/Spool-0.4.4-linux-x86_64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM2dzb0xpYTJGU1E2Ym5HNklLVFY3N2hzL3JwNi9JRWlENGE5Y2tRNldHKzJqWDYwdlY3QzlPRkc0djF0Njh5RTF3SW5ZdzkyZHNkeWdRY0F4UlRGTUFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDAyNTI2CWZpbGU6U3Bvb2wtMC40LjQtbGludXgteDg2XzY0LkFwcEltYWdlCXZlcnNpb246MC40LjQKZjBsZjNQeHVLUnhqRmRKN2VyNmdKSGFVQW9DWHl2L0tWZlhIZFFDQ2UxR2RObFR4b21udUpNUysyTVBLM2NZakp1Rzc2bTNnRUh3Qld4Sk9OaTA0REE9PQo=",
+      "sha256": "f321ed6473e0d3b4349ff959d5f55c1e06ca2b80b275c666baddacb79c178f5f"
     },
     "windows-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.3/Spool-0.4.3-windows-x86_64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM211MThJcWNzOUFtcnhpS2dXSHI2R05GNzV4akdHTEVHSE5xdnNPVGdoZWVBZSs3dHIvY2RFd21FY1M3dEViM0c2Z3puQ3NYVy94MlB2M0dwYlR5UHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDAwNjMyCWZpbGU6U3Bvb2wtMC40LjMtd2luZG93cy14ODZfNjQtc2V0dXAuZXhlCXZlcnNpb246MC40LjMKKzFNdHdDcEZLMDJvdzcvVE9RN2xpRWdJUDIxQjdXRWp4aGNHWEhnY0ZXMTd4NXlDVnRobXk1RHNuTmc2akVKYVYvZURlUnVzQnF5czViTTk2R3VpQWc9PQo=",
-      "sha256": "eeeb3b805e20c2b0aadfcc12ae9286b0a9b820691a17771d486edd36b5de2073"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.4/Spool-0.4.4-windows-x86_64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM293MHo5U1loSmN0KzhNZnhwcWE1bmQ3YnBGZEZ6bVg4eFZpOFN4WTljRDc5MG03eWhIMVQ2SGtMT0NsSnpsREdOM3Y5elBXNFRWVHRQNVdIYUxYT0FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDAyNTI2CWZpbGU6U3Bvb2wtMC40LjQtd2luZG93cy14ODZfNjQtc2V0dXAuZXhlCXZlcnNpb246MC40LjQKK2VPUnA4bXM1bGFjbXhJVGhrYnZkeFZrQnlmZEdVeXhaRzZEQk9ualhOTDdkTEhXOFA2czkvVnA3Q3Qzb2xVV2w1NEdlNi8yL1BDNVJDYzlHY1IwQlE9PQo=",
+      "sha256": "c3d31fac16189f666d4b19df065616cb43cd03758e926849a694e2336f42afeb"
     },
     "android-aarch64": {
-      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.3/Spool-0.4.3-android-arm64.apk",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM2p1T0QzbzlPZXVMS2kzL2FHdXhZUmpvMitGdHZTeWNwWm5Nd2VVYkw1Q2tXMW5sczFzQWgrNXArR1BhTlc3VEhZS29mcnI2cnhYVmNxSThJbzdzY0FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDAwNjMyCWZpbGU6U3Bvb2wtMC40LjMtYW5kcm9pZC1hcm02NC5hcGsJdmVyc2lvbjowLjQuMwpNZi9DOW5mN1VZd21BTzVPRU9SVUNGZGxOQ3g2bjRNLzhHNFd5MnJJU0UydldGQ2pKZnFiUkVYRmJRZmxFbmFMZjlJeUNyc2psN1JRQk1YdWZpTEdDZz09Cg==",
-      "sha256": "adb00a0cf71edce4388299d5a728e236fd0b5441db7defe77fdbcd44b212a197"
+      "url": "https://github.com/PABLO-EXT0/Spool/releases/download/spool-v0.4.4/Spool-0.4.4-android-arm64.apk",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaTQvUmwyM1hsM3Z2K2JLU2RwT1VxMzdHcjkyN3ZxWjR1TEpzbE9OVzJ3VmZCZTlBL1g0N29BZFNub2RVOC8yNFNHOGxNRVhzUXlJNHFqM3JRMk5YTXVZdkVwU0xXaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDAyNTI3CWZpbGU6U3Bvb2wtMC40LjQtYW5kcm9pZC1hcm02NC5hcGsJdmVyc2lvbjowLjQuNApkendLUEUrRFNOTmxjVDNzUi9zb0t0WUYzYVllZzltZjkzVlhKRE10QnVLTWRMNS8yUVlYOU9TZ0RtSDhwZkxHbkwxREd2MG02ZGxWb2oySXNoeUxCQT09Cg==",
+      "sha256": "7ebb175a1ab229fd4701dd1105a50deecc1f7dc63eb4d3c22fb91e0fa1297097"
     }
   }
 }
