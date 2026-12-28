@@ -1244,12 +1244,17 @@ button:disabled {
 /* Duplicate Videos Modal (Cinema Sheet) */
 .modal-dup {
   max-width: 780px;
+  max-height: calc(100vh - 32px);
   padding: 0;
   gap: 0;
   overflow: hidden;
   border-radius: 16px;
   background-color: var(--bg-card);
   border-color: var(--border-hairline);
+}
+
+.modal-dup > :not(.dup-body) {
+  flex-shrink: 0;
 }
 
 .dup-header {
@@ -1361,6 +1366,9 @@ button:disabled {
 .dup-body {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  max-height: 400px;
+  overflow-y: auto;
 }
 
 .dup-state-panel {
@@ -1437,9 +1445,8 @@ button:disabled {
   padding: 16px;
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 12px;
-  max-height: 400px;
-  overflow-y: auto;
 }
 
 .dup-results[hidden] {
@@ -1447,6 +1454,7 @@ button:disabled {
 }
 
 .dup-group {
+  flex-shrink: 0;
   background-color: #12151b;
   border: 1px solid var(--border-hairline);
   border-radius: 12px;
