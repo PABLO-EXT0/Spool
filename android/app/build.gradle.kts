@@ -14,7 +14,7 @@ android {
         minSdk = 29
         targetSdk = 36
 
-        val version = (project.findProperty("releaseVersion") as String?) ?: "0.4.4"
+        val version = (project.findProperty("releaseVersion") as String?) ?: "0.4.5"
         val parts = version.split('.').map { it.toIntOrNull() ?: 0 }
         val major = parts.getOrElse(0) { 0 }
         val minor = parts.getOrElse(1) { 1 }

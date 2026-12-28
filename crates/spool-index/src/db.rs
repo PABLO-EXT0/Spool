@@ -780,6 +780,61 @@ impl LibraryDb {
         Ok(out)
     }
 
+    /// Return all available videos joined with their online media root for duplicate scanning.
+    pub fn list_available_videos_for_duplicates(
+        &self,
+    ) -> SpoolResult<Vec<(VideoRecord, MediaRoot)>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT v.id, v.root_id, v.rel_path, v.folder, v.title, v.file_name,
+                        v.file_size, v.mtime_secs, v.duration_ms, v.width, v.height,
+                        v.container, v.video_codec, v.audio_codec, v.needs_remux,
+                        v.thumb_ready, v.favorite, v.resume_ms, v.last_played_at,
+                        v.availability, v.added_at, v.updated_at,
+                        r.id, r.path, r.label, r.volume_id, r.online, r.last_scan_at, r.created_at
+                 FROM videos v
+                 JOIN media_roots r ON r.id = v.root_id
+                 WHERE r.online = 1 AND v.availability = 'available'
+                 ORDER BY v.file_size DESC, v.id ASC",
+            )
+            .map_err(db_err)?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let video = row_to_video(row)?;
+                let online: i64 = row.get(26)?;
+                let root = MediaRoot {
+                    id: row.get(22)?,
+                    path: row.get(23)?,
+                    label: row.get(24)?,
+                    volume_id: row.get(25)?,
+                    online: online != 0,
+                    video_count: 0,
+                    total_bytes: 0,
+                    last_scan_at: row.get(27)?,
+                    created_at: row.get(28)?,
+                };
+                Ok((video, root))
+            })
+            .map_err(db_err)?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
+    /// Permanently delete a single video row from the index (returns `true` if a row was removed).
+    pub fn delete_video(&self, video_id: &str) -> SpoolResult<bool> {
+        let conn = self.lock()?;
+        let changed = conn
+            .execute("DELETE FROM videos WHERE id = ?1", params![video_id])
+            .map_err(db_err)?;
+        Ok(changed > 0)
+    }
+
     /// Return `(total_videos, total_bytes)` across all non-missing indexed entries.
     pub fn totals(&self) -> SpoolResult<(u64, u64)> {
         let conn = self.lock()?;

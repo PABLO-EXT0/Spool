@@ -11,8 +11,8 @@ use hyper_util::server::conn::auto::Builder as AutoBuilder;
 use hyper_util::service::TowerToHyperService;
 use serde_json::json;
 use spool_core::{
-    AddRootRequest, ApiErrorBody, LogsResponse, RemoveRootRequest, RescanRootRequest,
-    RevokeDeviceRequest, SetAutostartRequest, SetDirectWifiRequest, SpoolError,
+    AddRootRequest, ApiErrorBody, DeleteDuplicatesRequest, LogsResponse, RemoveRootRequest,
+    RescanRootRequest, RevokeDeviceRequest, SetAutostartRequest, SetDirectWifiRequest, SpoolError,
 };
 use spool_net::{disable_direct_wifi, enable_direct_wifi};
 use tokio::sync::watch;
@@ -38,6 +38,8 @@ pub fn router(state: DaemonState) -> Router {
         .route("/ipc/relay/config", post(set_relay_config))
         .route("/ipc/relay/remove", post(remove_relay_config))
         .route("/ipc/direct-wifi", post(set_direct_wifi))
+        .route("/ipc/duplicates/scan", post(scan_duplicates))
+        .route("/ipc/duplicates/delete", post(delete_duplicates))
         .route("/ipc/logs", get(get_logs))
         .with_state(state)
 }
@@ -401,6 +403,40 @@ async fn remove_relay_config(State(state): State<DaemonState>) -> Response {
 
     state.relay_reload_notify.notify_one();
     Json(json!({ "ok": true })).into_response()
+}
+
+async fn scan_duplicates(State(state): State<DaemonState>) -> Response {
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || spool_index::find_exact_duplicates(&db)).await {
+        Ok(Ok(resp)) => Json(resp).into_response(),
+        Ok(Err(err)) => spool_error_response(err),
+        Err(join_err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            format!("duplicate scan task failed: {join_err}"),
+        ),
+    }
+}
+
+async fn delete_duplicates(
+    State(state): State<DaemonState>,
+    Json(req): Json<DeleteDuplicatesRequest>,
+) -> Response {
+    let db = state.db.clone();
+    let thumbs_dir = state.paths.thumbs_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        spool_index::delete_duplicate_videos(&db, &thumbs_dir, &req)
+    })
+    .await
+    {
+        Ok(Ok(resp)) => Json(resp).into_response(),
+        Ok(Err(err)) => spool_error_response(err),
+        Err(join_err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            format!("duplicate delete task failed: {join_err}"),
+        ),
+    }
 }
 
 async fn get_logs(State(state): State<DaemonState>) -> Response {

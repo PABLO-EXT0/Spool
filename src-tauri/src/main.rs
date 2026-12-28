@@ -7,7 +7,10 @@ mod update;
 
 use ipc_client::IpcClient;
 use serde_json::Value;
-use spool_core::types::{DaemonStatus, LogsResponse, PairingSessionInfo};
+use spool_core::types::{
+    DaemonStatus, DeleteDuplicatesResponse, DuplicatesScanResponse, LogsResponse,
+    PairingSessionInfo,
+};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -133,6 +136,20 @@ async fn enable_boot_linger(ipc: State<'_, IpcClient>) -> Result<Value, String> 
 }
 
 #[tauri::command]
+async fn scan_duplicates(ipc: State<'_, IpcClient>) -> Result<DuplicatesScanResponse, String> {
+    ipc.scan_duplicates().await
+}
+
+#[tauri::command]
+async fn delete_duplicates(
+    ipc: State<'_, IpcClient>,
+    video_ids: Vec<String>,
+    move_to_trash: bool,
+) -> Result<DeleteDuplicatesResponse, String> {
+    ipc.delete_duplicates(video_ids, move_to_trash).await
+}
+
+#[tauri::command]
 async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog().file().pick_folder(move |folder| {
@@ -171,6 +188,8 @@ fn main() {
             install_remote_relay,
             remove_remote_relay,
             enable_boot_linger,
+            scan_duplicates,
+            delete_duplicates,
             pick_folder,
             update::check_update,
             update::install_update,

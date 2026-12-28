@@ -22,6 +22,13 @@
     relayBusy: false,
     relayInstallError: null,
     enablingLinger: false,
+    dupGroups: [],
+    dupSelected: new Set(),
+    dupKeepRule: 'oldest',
+    dupTotalChecked: 0,
+    dupBusy: false,
+    dupDeleting: false,
+    dupError: null,
   };
 
   // --- DOM Helpers ---
@@ -185,6 +192,7 @@
     const ids = [
       'btn-pair-phone',
       'btn-pair-link',
+      'btn-find-duplicates',
       'btn-add-folder',
       'btn-rescan-all',
       'toggle-autostart',
@@ -201,6 +209,8 @@
           el.disabled = !enabled || state.relayBusy;
         } else if (id === 'btn-enable-linger') {
           el.disabled = !enabled || state.enablingLinger;
+        } else if (id === 'btn-find-duplicates') {
+          el.disabled = !enabled || state.dupBusy;
         } else {
           el.disabled = !enabled;
         }
@@ -700,6 +710,375 @@
     $('toggle-direct-wifi').checked = Boolean(dw && dw.active);
   }
 
+  // --- Duplicate Finder Modal ---
+
+  function formatDuration(durationMs) {
+    const ms = Number(durationMs);
+    if (!Number.isFinite(ms) || ms <= 0) return '—';
+    const totalSecs = Math.round(ms / 1000);
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    const secs = totalSecs % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function formatShortDate(unixSecs) {
+    const secs = Number(unixSecs);
+    if (!Number.isFinite(secs) || secs <= 0) return '—';
+    const d = new Date(secs * 1000);
+    if (Number.isNaN(d.getTime())) return '—';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function formatShortHash(hex) {
+    const s = String(hex ?? '').trim();
+    if (!s) return '—';
+    if (s.length <= 14) return s;
+    return `${s.slice(0, 8)}…${s.slice(-4)}`;
+  }
+
+  function pickDupKeeperId(group) {
+    const items = Array.isArray(group.items) ? group.items : [];
+    if (items.length === 0) return null;
+    const rule = state.dupKeepRule;
+    const sorted = items.slice().sort((a, b) => {
+      if (rule === 'newest') return (Number(b.mtime_secs) || 0) - (Number(a.mtime_secs) || 0);
+      if (rule === 'shortest') {
+        const diff = String(a.full_path || '').length - String(b.full_path || '').length;
+        if (diff !== 0) return diff;
+      }
+      return (Number(a.mtime_secs) || 0) - (Number(b.mtime_secs) || 0);
+    });
+    return sorted[0].video_id;
+  }
+
+  function setDupPanelMode(mode) {
+    const scanningEl = $('dup-scanning');
+    const errorEl = $('dup-error');
+    const emptyEl = $('dup-empty');
+    const resultsEl = $('dup-results');
+    const bulkEl = $('dup-bulk-bar');
+    const footerEl = $('dup-footer');
+
+    if (scanningEl) scanningEl.hidden = mode !== 'scanning';
+    if (errorEl) errorEl.hidden = mode !== 'error';
+    if (emptyEl) emptyEl.hidden = mode !== 'empty';
+    if (resultsEl) resultsEl.hidden = mode !== 'results';
+    if (bulkEl) bulkEl.hidden = mode !== 'results';
+    if (footerEl) footerEl.hidden = mode !== 'results';
+  }
+
+  function updateDupActionState() {
+    const rescanBtn = $('btn-dup-rescan');
+    const closeBtn = $('btn-dup-close');
+    const cancelBtn = $('btn-dup-cancel');
+    const selectAllBtn = $('btn-dup-select-all');
+    const clearBtn = $('btn-dup-clear');
+    const ruleSelect = $('dup-keep-rule');
+    const trashOpt = $('dup-opt-trash');
+    const confirmCancelBtn = $('btn-dup-confirm-cancel');
+    const confirmGoBtn = $('btn-dup-confirm-go');
+    const deleteBtn = $('btn-dup-delete');
+
+    const busy = state.dupBusy || state.dupDeleting;
+    if (rescanBtn) rescanBtn.disabled = busy || !state.connected;
+    if (closeBtn) closeBtn.disabled = state.dupDeleting;
+    if (cancelBtn) cancelBtn.disabled = state.dupDeleting;
+    if (selectAllBtn) selectAllBtn.disabled = busy;
+    if (clearBtn) clearBtn.disabled = busy;
+    if (ruleSelect) ruleSelect.disabled = busy;
+    if (trashOpt) trashOpt.disabled = busy;
+    if (confirmCancelBtn) confirmCancelBtn.disabled = state.dupDeleting;
+    if (confirmGoBtn) {
+      confirmGoBtn.disabled = state.dupDeleting;
+      confirmGoBtn.textContent = state.dupDeleting ? 'Deleting…' : 'Confirm Delete';
+    }
+    if (deleteBtn) {
+      deleteBtn.disabled = busy || state.dupSelected.size === 0;
+      deleteBtn.textContent = `Delete Selected (${state.dupSelected.size})`;
+    }
+  }
+
+  function renderDuplicates() {
+    const groups = state.dupGroups;
+    const badge = $('dup-badge-summary');
+    const counter = $('dup-selected-counter');
+    const container = $('dup-results');
+    const emptySub = $('dup-empty-sub');
+
+    const totalExtra = groups.reduce((acc, g) => acc + Math.max(0, (g.items || []).length - 1), 0);
+    const totalExtraBytes = groups.reduce(
+      (acc, g) => acc + Math.max(0, (g.items || []).length - 1) * (Number(g.file_size) || 0),
+      0
+    );
+
+    if (badge) {
+      if (groups.length > 0) {
+        badge.textContent = `${groups.length} ${groups.length === 1 ? 'group' : 'groups'} · ${totalExtra} extra ${totalExtra === 1 ? 'copy' : 'copies'} · ${formatBytes(totalExtraBytes)}`;
+        badge.hidden = false;
+      } else {
+        badge.hidden = true;
+      }
+    }
+
+    let selBytes = 0;
+    for (const g of groups) {
+      const size = Number(g.file_size) || 0;
+      for (const it of g.items || []) {
+        if (state.dupSelected.has(it.video_id)) {
+          selBytes += size;
+        }
+      }
+    }
+
+    if (counter) {
+      counter.textContent = `${state.dupSelected.size} selected · ${formatBytes(selBytes)} to free`;
+    }
+
+    if (emptySub) {
+      emptySub.textContent =
+        state.dupTotalChecked > 0
+          ? `All ${formatCount(state.dupTotalChecked)} indexed videos across your mounted folders are unique.`
+          : 'All indexed videos across your mounted folders are unique.';
+    }
+
+    if (groups.length === 0) {
+      if (container) container.innerHTML = '';
+      setDupPanelMode('empty');
+      updateDupActionState();
+      return;
+    }
+
+    setDupPanelMode('results');
+
+    if (container) {
+      container.innerHTML = groups
+        .map((g) => {
+          const items = Array.isArray(g.items) ? g.items : [];
+          const keeperId = pickDupKeeperId(g);
+          const allSelected = items.length > 0 && items.every((it) => state.dupSelected.has(it.video_id));
+          const resolution =
+            g.width && g.height ? `${Number(g.width)}×${Number(g.height)}` : 'Unknown res';
+          const duration = formatDuration(g.duration_ms);
+          const sizeEach = formatBytes(g.file_size);
+          const shortHash = formatShortHash(g.sha256_hex);
+
+          const warningHtml = allSelected
+            ? `<div class="dup-group-warning">Warning: every copy in this group is selected — no copy will remain.</div>`
+            : '';
+
+          const rowsHtml = items
+            .map((it) => {
+              const isKeep = it.video_id === keeperId;
+              const checked = state.dupSelected.has(it.video_id);
+              const safeId = escapeHtml(it.video_id);
+              const safeTitle = escapeHtml(it.title || it.file_name || 'Untitled');
+              const safePath = escapeHtml(it.full_path || it.rel_path || '');
+              const pillHtml = isKeep
+                ? `<span class="dup-pill-keep">Keep</span>`
+                : `<span class="dup-pill-dup">Duplicate</span>`;
+              const safeDate = escapeHtml(formatShortDate(it.mtime_secs));
+
+              return `
+                <label class="dup-item-row">
+                  <input type="checkbox" data-video-id="${safeId}" ${checked ? 'checked' : ''} />
+                  <div class="dup-item-main">
+                    <div class="dup-item-title-line">
+                      <span class="dup-item-title" title="${safeTitle}">${safeTitle}</span>
+                      ${pillHtml}
+                    </div>
+                    <div class="dup-item-path mono" title="${safePath}">${safePath}</div>
+                  </div>
+                  <span class="dup-item-date mono tabular">${safeDate}</span>
+                </label>
+              `;
+            })
+            .join('');
+
+          return `
+            <div class="dup-group">
+              <div class="dup-group-header">
+                <div class="dup-group-meta">
+                  <span class="dup-group-count">${items.length} identical copies</span>
+                  <span class="dup-group-specs mono tabular">${escapeHtml(resolution)} · ${escapeHtml(duration)} · ${escapeHtml(sizeEach)} each</span>
+                </div>
+                <span class="dup-group-hash mono">SHA-256 ${escapeHtml(shortHash)}</span>
+              </div>
+              ${warningHtml}
+              <div class="dup-group-items">
+                ${rowsHtml}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    updateDupActionState();
+  }
+
+  function hideDupConfirmBar() {
+    const bar = $('dup-confirm-bar');
+    if (bar) bar.hidden = true;
+  }
+
+  function selectAllDuplicates() {
+    state.dupSelected.clear();
+    for (const g of state.dupGroups) {
+      const keeperId = pickDupKeeperId(g);
+      for (const it of g.items || []) {
+        if (it.video_id !== keeperId) {
+          state.dupSelected.add(it.video_id);
+        }
+      }
+    }
+    hideDupConfirmBar();
+    renderDuplicates();
+  }
+
+  function clearDuplicateSelection() {
+    state.dupSelected.clear();
+    hideDupConfirmBar();
+    renderDuplicates();
+  }
+
+  function openDuplicatesModal() {
+    const modal = $('modal-duplicates');
+    if (!modal) return;
+    hideDupConfirmBar();
+    const ruleSelect = $('dup-keep-rule');
+    if (ruleSelect) ruleSelect.value = state.dupKeepRule;
+    modal.hidden = false;
+    scanDuplicates();
+  }
+
+  function closeDuplicatesModal() {
+    if (state.dupDeleting) return;
+    hideDupConfirmBar();
+    const modal = $('modal-duplicates');
+    if (modal) modal.hidden = true;
+  }
+
+  async function scanDuplicates() {
+    if (state.dupBusy || state.dupDeleting) return;
+    state.dupBusy = true;
+    state.dupError = null;
+    state.dupSelected.clear();
+    hideDupConfirmBar();
+    const badge = $('dup-badge-summary');
+    if (badge) badge.hidden = true;
+    setDupPanelMode('scanning');
+    setControlsEnabled(state.connected);
+    updateDupActionState();
+
+    try {
+      const resp = await invoke('scan_duplicates');
+      const groups = resp && Array.isArray(resp.groups) ? resp.groups : [];
+      state.dupGroups = groups;
+      state.dupTotalChecked = Number(resp && resp.total_videos_checked) || 0;
+
+      if (groups.length > 0) {
+        selectAllDuplicates();
+      } else {
+        renderDuplicates();
+      }
+    } catch (err) {
+      const msg = formatError(err);
+      state.dupError = msg;
+      const errEl = $('dup-error');
+      if (errEl) {
+        errEl.innerHTML = `<strong>Scan failed:</strong> ${escapeHtml(msg)}`;
+      }
+      setDupPanelMode('error');
+    } finally {
+      state.dupBusy = false;
+      setControlsEnabled(state.connected);
+      updateDupActionState();
+    }
+  }
+
+  function promptDeleteDuplicates() {
+    if (state.dupSelected.size === 0 || state.dupBusy || state.dupDeleting) return;
+    const useTrash = Boolean($('dup-opt-trash') && $('dup-opt-trash').checked);
+    let selBytes = 0;
+    for (const g of state.dupGroups) {
+      const size = Number(g.file_size) || 0;
+      for (const it of g.items || []) {
+        if (state.dupSelected.has(it.video_id)) selBytes += size;
+      }
+    }
+    const textEl = $('dup-confirm-text');
+    if (textEl) {
+      textEl.textContent = `${useTrash ? 'Move' : 'Permanently delete'} ${state.dupSelected.size} file(s) (${formatBytes(selBytes)}) ${useTrash ? 'to Trash' : 'from disk'}?`;
+    }
+    const bar = $('dup-confirm-bar');
+    if (bar) bar.hidden = false;
+  }
+
+  async function deleteSelectedDuplicates() {
+    if (state.dupSelected.size === 0 || state.dupDeleting) return;
+    const videoIds = Array.from(state.dupSelected);
+    const moveToTrash = Boolean($('dup-opt-trash') && $('dup-opt-trash').checked);
+
+    state.dupDeleting = true;
+    state.dupBusy = true;
+    setControlsEnabled(state.connected);
+    updateDupActionState();
+
+    try {
+      const resp = await invoke('delete_duplicates', { videoIds, moveToTrash });
+      const deletedIds = new Set(resp && Array.isArray(resp.deleted_ids) ? resp.deleted_ids : []);
+      const freedBytes = Number(resp && resp.freed_bytes) || 0;
+      const usedTrash = Boolean(resp && resp.used_trash);
+      const failed = resp && Array.isArray(resp.failed) ? resp.failed : [];
+
+      for (const id of deletedIds) {
+        state.dupSelected.delete(id);
+      }
+
+      state.dupGroups = state.dupGroups
+        .map((g) => ({
+          ...g,
+          items: (g.items || []).filter((it) => !deletedIds.has(it.video_id)),
+        }))
+        .filter((g) => g.items.length > 1);
+
+      hideDupConfirmBar();
+      renderDuplicates();
+
+      if (failed.length > 0 && deletedIds.size === 0) {
+        const firstErr = failed[0] && failed[0].error ? failed[0].error : 'Unknown error';
+        showToast(`Failed to delete ${failed.length} file(s): ${firstErr}`, 'error');
+      } else if (failed.length > 0) {
+        const firstErr = failed[0] && failed[0].error ? failed[0].error : 'Unknown error';
+        showToast(
+          `${usedTrash ? 'Moved' : 'Deleted'} ${deletedIds.size} file(s) (${formatBytes(freedBytes)}); ${failed.length} failed: ${firstErr}`,
+          'error'
+        );
+      } else {
+        showToast(
+          `${usedTrash ? 'Moved' : 'Deleted'} ${deletedIds.size} duplicate file(s) (${formatBytes(freedBytes)}) ${usedTrash ? 'to Trash' : 'from disk'}.`,
+          'success'
+        );
+      }
+
+      await fetchStatus();
+    } catch (err) {
+      showToast(`Delete failed: ${formatError(err)}`, 'error');
+    } finally {
+      state.dupDeleting = false;
+      state.dupBusy = false;
+      setControlsEnabled(state.connected);
+      updateDupActionState();
+    }
+  }
+
   // --- Data Fetching & Polling ---
 
   async function refreshLogs() {
@@ -1121,6 +1500,7 @@
 
     $('btn-pair-phone').addEventListener('click', handleStartPairing);
     $('btn-pair-link').addEventListener('click', handleStartPairing);
+    $('btn-find-duplicates').addEventListener('click', openDuplicatesModal);
     $('btn-add-folder').addEventListener('click', handleAddFolder);
     $('btn-rescan-all').addEventListener('click', () => handleRescanRoot(null));
     $('toggle-autostart').addEventListener('change', handleToggleAutostart);
@@ -1210,10 +1590,42 @@
       if (event.target === event.currentTarget) closeWifiConsentModal();
     });
 
+    // Duplicate finder modal controls
+    $('btn-dup-close').addEventListener('click', closeDuplicatesModal);
+    $('btn-dup-cancel').addEventListener('click', closeDuplicatesModal);
+    $('btn-dup-rescan').addEventListener('click', scanDuplicates);
+    $('btn-dup-select-all').addEventListener('click', selectAllDuplicates);
+    $('btn-dup-clear').addEventListener('click', clearDuplicateSelection);
+    $('dup-keep-rule').addEventListener('change', (event) => {
+      state.dupKeepRule = event.target.value || 'oldest';
+      if (state.dupSelected.size > 0) selectAllDuplicates();
+      else renderDuplicates();
+    });
+    $('dup-results').addEventListener('change', (event) => {
+      const cb = event.target;
+      if (!cb || cb.tagName !== 'INPUT' || cb.type !== 'checkbox') return;
+      const videoId = cb.getAttribute('data-video-id');
+      if (!videoId) return;
+      if (cb.checked) state.dupSelected.add(videoId);
+      else state.dupSelected.delete(videoId);
+      hideDupConfirmBar();
+      renderDuplicates();
+    });
+    $('btn-dup-delete').addEventListener('click', promptDeleteDuplicates);
+    $('btn-dup-confirm-cancel').addEventListener('click', hideDupConfirmBar);
+    $('btn-dup-confirm-go').addEventListener('click', deleteSelectedDuplicates);
+    $('modal-duplicates').addEventListener('click', (event) => {
+      if (event.target === event.currentTarget && !state.dupDeleting) {
+        closeDuplicatesModal();
+      }
+    });
+
     // Escape closes top open modal
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (!$('wifi-consent-modal').hidden) closeWifiConsentModal();
+      if (!$('modal-duplicates').hidden) {
+        if (!state.dupDeleting) closeDuplicatesModal();
+      } else if (!$('wifi-consent-modal').hidden) closeWifiConsentModal();
       else if (!$('remove-root-modal').hidden) closeRemoveRootModal();
       else if (!$('qr-modal').hidden) closePairingModal();
     });

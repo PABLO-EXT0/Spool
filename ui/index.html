@@ -133,6 +133,7 @@
             <p class="section-desc">Incremental scan · SQLite index + local WebP thumbnails</p>
           </div>
           <div class="card-header-actions">
+            <button id="btn-find-duplicates" type="button" class="btn btn-ghost btn-sm" disabled>Find Duplicates</button>
             <button id="btn-rescan-all" type="button" class="btn btn-ghost btn-sm" disabled>Rescan All</button>
             <button id="btn-add-folder" type="button" class="btn btn-secondary btn-sm" disabled>+ Add Folder</button>
           </div>
@@ -383,6 +384,80 @@
       <div class="modal-footer">
         <button id="btn-wifi-cancel" type="button" class="btn btn-secondary btn-sm">Cancel</button>
         <button id="btn-wifi-confirm" type="button" class="btn btn-primary btn-sm" disabled>Enable Direct Wi-Fi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Duplicate Videos Modal -->
+  <div id="modal-duplicates" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="dup-modal-title" hidden>
+    <div class="modal-dialog modal-dup">
+      <div class="dup-header">
+        <div class="dup-header-main">
+          <div class="dup-title-row">
+            <h3 id="dup-modal-title" class="modal-title">Duplicate Videos</h3>
+            <span id="dup-badge-summary" class="pill dup-summary-pill mono tabular" hidden>0 groups · 0 extra copies · 0 B</span>
+          </div>
+          <p class="modal-subtitle">
+            Verified byte-for-byte with SHA-256. At least one copy per group is protected by default.
+          </p>
+        </div>
+        <div class="dup-header-actions">
+          <button id="btn-dup-rescan" type="button" class="btn btn-ghost btn-sm">Re-check</button>
+          <button id="btn-dup-close" type="button" class="icon-btn" aria-label="Close duplicate videos dialog">×</button>
+        </div>
+      </div>
+
+      <div id="dup-bulk-bar" class="dup-bulk-bar" hidden>
+        <div class="dup-bulk-left">
+          <button id="btn-dup-select-all" type="button" class="btn dup-btn-gold btn-sm">Select All Duplicates</button>
+          <button id="btn-dup-clear" type="button" class="btn btn-ghost btn-sm">Clear Selection</button>
+          <label class="dup-keep-rule-label" for="dup-keep-rule">
+            <span>Keep rule:</span>
+            <select id="dup-keep-rule" class="dup-select">
+              <option value="oldest">Oldest file</option>
+              <option value="newest">Newest file</option>
+              <option value="shortest">Shortest path</option>
+            </select>
+          </label>
+        </div>
+        <div id="dup-selected-counter" class="dup-selected-counter mono tabular">0 selected · 0 B to free</div>
+      </div>
+
+      <div class="dup-body">
+        <div id="dup-scanning" class="dup-state-panel" hidden>
+          <div class="dup-spinner" aria-hidden="true"></div>
+          <div class="dup-state-title">Scanning library for exact duplicate videos…</div>
+          <div class="dup-state-desc mono">Scanning library for exact duplicate videos (size -&gt; partial hash -&gt; SHA-256)...</div>
+        </div>
+
+        <div id="dup-error" class="dup-error-box" role="alert" hidden></div>
+
+        <div id="dup-empty" class="dup-state-panel" hidden>
+          <div class="dup-empty-check" aria-hidden="true">✓</div>
+          <div class="dup-state-title">No duplicates found</div>
+          <div id="dup-empty-sub" class="dup-state-desc">All indexed videos across your mounted folders are unique.</div>
+        </div>
+
+        <div id="dup-results" class="dup-results" hidden></div>
+      </div>
+
+      <div id="dup-footer" class="dup-footer" hidden>
+        <label class="dup-trash-toggle">
+          <input id="dup-opt-trash" type="checkbox" checked />
+          <span>Move to Trash (recoverable)</span>
+        </label>
+        <div class="dup-footer-actions">
+          <button id="btn-dup-cancel" type="button" class="btn btn-ghost btn-sm">Close</button>
+          <button id="btn-dup-delete" type="button" class="btn btn-danger btn-sm" disabled>Delete Selected (0)</button>
+        </div>
+      </div>
+
+      <div id="dup-confirm-bar" class="dup-confirm-bar" role="alert" hidden>
+        <div id="dup-confirm-text" class="dup-confirm-text"></div>
+        <div class="dup-confirm-actions">
+          <button id="btn-dup-confirm-cancel" type="button" class="btn dup-btn-confirm-cancel btn-sm">Cancel</button>
+          <button id="btn-dup-confirm-go" type="button" class="btn btn-danger btn-sm">Confirm Delete</button>
+        </div>
       </div>
     </div>
   </div>

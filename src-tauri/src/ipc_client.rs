@@ -7,9 +7,9 @@ use serde::Serialize;
 use serde_json::Value;
 use spool_core::paths::SpoolPaths;
 use spool_core::types::{
-    AddRootRequest, ApiErrorBody, DaemonStatus, LogsResponse, PairingSessionInfo,
-    RemoveRootRequest, RescanRootRequest, RevokeDeviceRequest, SetAutostartRequest,
-    SetDirectWifiRequest,
+    AddRootRequest, ApiErrorBody, DaemonStatus, DeleteDuplicatesRequest, DeleteDuplicatesResponse,
+    DuplicatesScanResponse, LogsResponse, PairingSessionInfo, RemoveRootRequest, RescanRootRequest,
+    RevokeDeviceRequest, SetAutostartRequest, SetDirectWifiRequest,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
@@ -239,11 +239,54 @@ impl IpcClient {
             .await
     }
 
+    pub async fn scan_duplicates(&self) -> Result<DuplicatesScanResponse, String> {
+        self.request_json_with_timeout(
+            "POST",
+            "/ipc/duplicates/scan",
+            Option::<&()>::None,
+            Duration::from_secs(120),
+        )
+        .await
+    }
+
+    pub async fn delete_duplicates(
+        &self,
+        video_ids: Vec<String>,
+        move_to_trash: bool,
+    ) -> Result<DeleteDuplicatesResponse, String> {
+        let req = DeleteDuplicatesRequest {
+            video_ids,
+            move_to_trash,
+        };
+        self.request_json_with_timeout(
+            "POST",
+            "/ipc/duplicates/delete",
+            Some(&req),
+            Duration::from_secs(60),
+        )
+        .await
+    }
+
     async fn request_json<B, R>(
         &self,
         method: &str,
         path: &str,
         body: Option<&B>,
+    ) -> Result<R, String>
+    where
+        B: Serialize + ?Sized,
+        R: DeserializeOwned,
+    {
+        self.request_json_with_timeout(method, path, body, REQUEST_TIMEOUT)
+            .await
+    }
+
+    async fn request_json_with_timeout<B, R>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&B>,
+        req_timeout: Duration,
     ) -> Result<R, String>
     where
         B: Serialize + ?Sized,
@@ -305,7 +348,7 @@ impl IpcClient {
             })?
         };
 
-        let raw_response = timeout(REQUEST_TIMEOUT, async {
+        let raw_response = timeout(req_timeout, async {
             stream
                 .write_all(request.as_bytes())
                 .await

@@ -3751,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "spool-auth"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3772,7 +3772,7 @@ dependencies = [
 
 [[package]]
 name = "spool-core"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chrono",
  "directories",
@@ -3784,7 +3784,7 @@ dependencies = [
 
 [[package]]
 name = "spool-daemon"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3814,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "spool-desktop"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -3828,13 +3828,15 @@ dependencies = [
 
 [[package]]
 name = "spool-index"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chrono",
+ "hex",
  "notify",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spool-core",
  "tokio",
  "tracing",
@@ -3844,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "spool-media"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "axum",
  "bytes",
@@ -3861,7 +3863,7 @@ dependencies = [
 
 [[package]]
 name = "spool-net"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "mdns-sd",
  "serde",
@@ -3871,7 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "spool-relay"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "anyhow",
  "hmac",

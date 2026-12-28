@@ -315,3 +315,60 @@ pub struct ArchiveUploadResponse {
     pub dest_rel_path: String,
     pub video_id: String,
 }
+
+// --- Duplicate Finder DTOs ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateFileEntry {
+    pub video_id: String,
+    pub root_id: String,
+    pub root_label: String,
+    pub title: String,
+    pub file_name: String,
+    pub rel_path: String,
+    pub full_path: String,
+    pub file_size: u64,
+    pub mtime_secs: i64,
+    pub duration_ms: Option<u64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub container: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateGroup {
+    pub sha256_hex: String,
+    pub file_size: u64,
+    pub duration_ms: Option<u64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub items: Vec<DuplicateFileEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicatesScanResponse {
+    pub total_videos_checked: u64,
+    pub groups: Vec<DuplicateGroup>,
+    pub extra_copies: u64,
+    pub reclaimable_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteDuplicatesRequest {
+    pub video_ids: Vec<String>,
+    pub move_to_trash: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteDuplicatesFailure {
+    pub video_id: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteDuplicatesResponse {
+    pub deleted_ids: Vec<String>,
+    pub freed_bytes: u64,
+    pub used_trash: bool,
+    pub failed: Vec<DeleteDuplicatesFailure>,
+}
